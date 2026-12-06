@@ -290,10 +290,10 @@
       },
       {
         id: 'prof_gemini',
-        name: 'Google Gemini 2.5 Flash',
+        name: 'Google Gemini 3.5 Flash-Lite',
         provider: 'gemini',
         endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
-        model: 'gemini-2.5-flash',
+        model: 'gemini-3.5-flash-lite',
         apiKey: ''
       },
       {
@@ -317,7 +317,8 @@
     const AI_PRESETS = [
       { label: '智谱免费看图(推荐)', provider: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4.6v-flash' },
       { label: '智谱免费文本', provider: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4-flash-250414' },
-      { label: 'Google Gemini', provider: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', model: 'gemini-2.5-flash' },
+      { label: 'Google Gemini (推荐)', provider: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', model: 'gemini-3.5-flash-lite' },
+      { label: '魔搭 ModelScope (看图)', provider: 'openai', endpoint: 'https://api-inference.modelscope.cn/v1/chat/completions', model: 'Qwen/Qwen2.5-VL-32B-Instruct' },
       { label: 'DeepSeek', provider: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat' },
       { label: '通义千问 (看图)', provider: 'openai', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-vl-plus' },
       { label: 'Kimi / Moonshot', provider: 'openai', endpoint: 'https://api.moonshot.cn/v1/chat/completions', model: 'moonshot-v1-8k' },
@@ -774,10 +775,12 @@
     function openNurserySwitchModal() {
       syncCurrentToNursery();
       const root = document.getElementById('modal-root');
+      const isFirstOpen = root.classList.contains('hidden') || !root.innerHTML.trim();
+      const prevScroll = isFirstOpen ? 0 : (root.querySelector('.modal-scroll')?.scrollTop || 0);
       if (root.classList.contains('hidden')) pushBackGuard();
       root.classList.remove('hidden');
       root.innerHTML = `
-        <div class="bg-white rounded-t-3xl max-h-[82%] flex flex-col animate-slide-up shadow-2xl">
+        <div class="bg-white rounded-t-3xl max-h-[82%] flex flex-col ${isFirstOpen ? 'animate-slide-up' : ''} shadow-2xl">
           <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
             <div>
               <h3 class="text-base font-bold text-slate-900">📍 切换与管理苗圃</h3>
@@ -785,7 +788,7 @@
             </div>
             <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
           </div>
-          <div class="p-4 overflow-y-auto space-y-2.5">
+          <div class="modal-scroll p-4 overflow-y-auto space-y-2.5">
             ${appState.nurseries.map(n => {
               const active = n.id === appState.activeNurseryId;
               const recCnt = (n.records || []).length;
@@ -820,6 +823,10 @@
           </div>
         </div>
       `;
+      if (!isFirstOpen) {
+        const sc = root.querySelector('.modal-scroll');
+        if (sc) sc.scrollTop = prevScroll;
+      }
     }
 
     function switchNursery(id) {
@@ -917,10 +924,12 @@
     /*************************************************************************
      * 4. 导航切换与主渲染
      *************************************************************************/
+    let lastRenderedTab = null;
     function switchTab(tab) {
+      const changed = appState.currentTab !== tab;
       appState.currentTab = tab;
       updateNavUI();
-      renderCurrentTab();
+      renderCurrentTab(changed);
     }
 
     function updateNavUI() {
@@ -940,15 +949,19 @@
       }
     }
 
-    function renderCurrentTab() {
+    function renderCurrentTab(resetScroll = false) {
       const main = document.getElementById('main-content');
       const fab = document.getElementById('fab-root');
+      const keepScroll = !resetScroll && lastRenderedTab === appState.currentTab;
+      const prevScroll = keepScroll ? main.scrollTop : 0;
+      lastRenderedTab = appState.currentTab;
       fab.innerHTML = '';
       if (appState.currentTab === 'records') renderRecordsTab(main, fab);
       else if (appState.currentTab === 'issues') renderIssuesTab(main, fab);
       else if (appState.currentTab === 'ai') renderAiTab(main);
       else if (appState.currentTab === 'stats') renderStatsTab(main);
       else if (appState.currentTab === 'settings') renderSettingsTab(main);
+      main.scrollTop = prevScroll;
     }
 
     /*************************************************************************
@@ -961,7 +974,7 @@
       const ov = document.getElementById('plant-overlay');
       pushBackGuard();
       ov.classList.remove('hidden');
-      renderPlantLibrary();
+      renderPlantLibrary(true);
     }
 
     function closePlantLibrary() {
@@ -971,7 +984,7 @@
       selectedPlantId = null;
     }
 
-    function renderPlantLibrary() {
+    function renderPlantLibrary(isFirstOpen = false) {
       const ov = document.getElementById('plant-overlay');
       if (selectedPlantId) {
         const p = appState.plantsDb.find(x => x.id === selectedPlantId);
@@ -1049,15 +1062,8 @@
       }
 
       const cats = ['全部', ...Array.from(new Set(appState.plantsDb.map(p => p.category || '其他')))];
-      const q = (appState.plantSearch || '').trim().toLowerCase();
-      const filtered = appState.plantsDb.filter(p => {
-        if (appState.plantFilter !== '全部' && p.category !== appState.plantFilter) return false;
-        if (q && !p.name.toLowerCase().includes(q) && !(p.latin || '').toLowerCase().includes(q)) return false;
-        return true;
-      });
-
       ov.innerHTML = `
-        <div class="bg-gradient-to-r from-agri-800 to-agri-700 text-white px-4 safe-top pb-3 flex items-center justify-between shrink-0 shadow-sm animate-slide-right">
+        <div class="bg-gradient-to-r from-agri-800 to-agri-700 text-white px-4 safe-top pb-3 flex items-center justify-between shrink-0 shadow-sm ${isFirstOpen ? 'animate-slide-right' : ''}">
           <div class="flex items-center gap-2">
             <button onclick="closePlantLibrary()" class="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center font-bold">←</button>
             <div>
@@ -1068,29 +1074,44 @@
           <button onclick="openAddPlantModal()" class="px-3 py-1.5 rounded-full bg-white text-agri-800 text-xs font-bold shadow-sm active:scale-95">+ 新增植物</button>
         </div>
         <div class="p-3 bg-white border-b border-slate-200 space-y-2 shrink-0">
-          <input type="text" value="${escapeHtml(appState.plantSearch)}" oninput="appState.plantSearch=this.value; renderPlantLibrary();" placeholder="搜索植物中文名或学名..." class="w-full bg-slate-100 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-agri-500" />
-          <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
-            ${cats.map(c => `<button onclick="appState.plantFilter='${escapeHtml(c)}'; renderPlantLibrary();" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-bold ${appState.plantFilter === c ? 'bg-agri-700 text-white' : 'bg-slate-100 text-slate-600'}">${escapeHtml(c)}</button>`).join('')}
+          <input id="plant-search-inp" type="text" value="${escapeHtml(appState.plantSearch)}" oninput="appState.plantSearch=this.value; updatePlantListGrid();" placeholder="搜索植物中文名或学名..." class="w-full bg-slate-100 rounded-xl px-3 py-2 text-xs font-semibold outline-none focus:ring-2 focus:ring-agri-500" />
+          <div id="plant-cats-bar" class="flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${cats.map(c => `<button data-pcat="${escapeHtml(c)}" onclick="appState.plantFilter='${escapeHtml(c)}'; updatePlantListGrid();" class="shrink-0 px-3 py-1 rounded-full text-[11px] font-bold ${appState.plantFilter === c ? 'bg-agri-700 text-white' : 'bg-slate-100 text-slate-600'}">${escapeHtml(c)}</button>`).join('')}
           </div>
         </div>
-        <div class="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-2.5 content-start">
-          ${filtered.map(p => `
-            <div onclick="selectedPlantId='${p.id}'; renderPlantLibrary();" class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between">
-              <div>
-                <div class="flex items-center justify-between gap-1">
-                  <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(p.name)}</span>
-                  <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-agri-50 text-agri-800 font-bold shrink-0">${escapeHtml(p.category || '观叶')}</span>
-                </div>
-                <p class="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-snug">${escapeHtml(p.habit || '点击查看详细习性')}</p>
-              </div>
-              <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
-                <span>防 ${(p.diseases?.length || 0) + (p.pests?.length || 0)} 类病虫</span>
-                <span class="text-agri-700 font-bold">详情 →</span>
-              </div>
-            </div>
-          `).join('') || `<div class="col-span-2 text-center py-12 text-xs text-slate-400">未找到匹配植物，可点右上角「+ 新增植物」</div>`}
-        </div>
+        <div id="plant-list-grid" class="flex-1 overflow-y-auto p-3 grid grid-cols-2 gap-2.5 content-start"></div>
       `;
+      updatePlantListGrid();
+    }
+
+    function updatePlantListGrid() {
+      const grid = document.getElementById('plant-list-grid');
+      if (!grid) return;
+      document.querySelectorAll('#plant-cats-bar button').forEach(btn => {
+        const active = btn.dataset.pcat === appState.plantFilter;
+        btn.className = `shrink-0 px-3 py-1 rounded-full text-[11px] font-bold ${active ? 'bg-agri-700 text-white' : 'bg-slate-100 text-slate-600'}`;
+      });
+      const q = (appState.plantSearch || '').trim().toLowerCase();
+      const filtered = appState.plantsDb.filter(p => {
+        if (appState.plantFilter !== '全部' && p.category !== appState.plantFilter) return false;
+        if (q && !p.name.toLowerCase().includes(q) && !(p.latin || '').toLowerCase().includes(q)) return false;
+        return true;
+      });
+      grid.innerHTML = filtered.map(p => `
+        <div onclick="selectedPlantId='${p.id}'; renderPlantLibrary();" class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm active:scale-[0.98] transition-all cursor-pointer flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between gap-1">
+              <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(p.name)}</span>
+              <span class="text-[10px] px-1.5 py-0.5 rounded-md bg-agri-50 text-agri-800 font-bold shrink-0">${escapeHtml(p.category || '观叶')}</span>
+            </div>
+            <p class="text-[11px] text-slate-500 mt-1 line-clamp-2 leading-snug">${escapeHtml(p.habit || '点击查看详细习性')}</p>
+          </div>
+          <div class="mt-2 pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+            <span>防 ${(p.diseases?.length || 0) + (p.pests?.length || 0)} 类病虫</span>
+            <span class="text-agri-700 font-bold">详情 →</span>
+          </div>
+        </div>
+      `).join('') || `<div class="col-span-2 text-center py-12 text-xs text-slate-400">未找到匹配植物，可点右上角「+ 新增植物」</div>`;
     }
 
     function jumpToRecordFromPlant(plantName) {
@@ -1397,9 +1418,10 @@
         notes: prefill.notes || ''
       };
       const root = document.getElementById('modal-root');
-      if (root.classList.contains('hidden')) pushBackGuard();
+      const isFirstOpen = root.classList.contains('hidden');
+      if (isFirstOpen) pushBackGuard();
       root.classList.remove('hidden');
-      renderRecordModal();
+      renderRecordModal(isFirstOpen);
     }
 
     function setRecType(t) {
@@ -1518,9 +1540,72 @@
       renderRecordModal();
     }
 
+    function setActivePotField(field) {
+      recForm.activePotField = field;
+      const oldLbl = document.getElementById('pot-old-lbl');
+      const newLbl = document.getElementById('pot-new-lbl');
+      const oldInp = document.getElementById('pot-old-inp');
+      const newInp = document.getElementById('pot-new-inp');
+      if (oldLbl) {
+        oldLbl.className = `block text-[10px] font-bold ${field === 'oldPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1`;
+        oldLbl.textContent = field === 'oldPot' ? '原盆规格 (点下方填入)' : '原盆规格';
+      }
+      if (newLbl) {
+        newLbl.className = `block text-[10px] font-bold ${field === 'newPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1`;
+        newLbl.textContent = field === 'newPot' ? '新盆规格 (点下方填入)' : '新盆规格';
+      }
+      if (oldInp) oldInp.className = `w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${field === 'oldPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}`;
+      if (newInp) newInp.className = `w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${field === 'newPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}`;
+      refreshPotPresetHighlights();
+    }
+
+    function refreshPotPresetHighlights() {
+      const curVal = recForm[recForm.activePotField || 'newPot'] || '';
+      document.querySelectorAll('.pot-preset-btn').forEach(btn => {
+        const sp = btn.dataset.spec;
+        const isCustom = btn.dataset.custom === '1';
+        const active = sp === curVal;
+        if (active) {
+          btn.className = 'pot-preset-btn px-2 py-1 rounded-lg bg-emerald-700 border border-emerald-700 text-[11px] font-bold text-white shadow-sm';
+        } else if (isCustom) {
+          btn.className = 'pot-preset-btn px-2 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-[11px] font-bold text-emerald-900';
+        } else {
+          btn.className = 'pot-preset-btn px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-slate-700';
+        }
+      });
+    }
+
     function selectPotPreset(spec) {
-      recForm[recForm.activePotField || 'newPot'] = spec;
-      renderRecordModal();
+      const field = recForm.activePotField || 'newPot';
+      recForm[field] = spec;
+      const inp = document.getElementById(field === 'oldPot' ? 'pot-old-inp' : 'pot-new-inp');
+      if (inp) {
+        inp.value = spec;
+        refreshPotPresetHighlights();
+      } else {
+        renderRecordModal(false);
+      }
+    }
+
+    function selectSubstratePreset(sub) {
+      recForm.substrate = sub;
+      const inp = document.getElementById('rec-substrate-inp');
+      if (inp) inp.value = sub;
+      else renderRecordModal(false);
+    }
+
+    function selectPruneTypePreset(pt) {
+      recForm.pruneType = pt;
+      const inp = document.getElementById('rec-prune-inp');
+      if (inp) {
+        inp.value = pt;
+        document.querySelectorAll('.prune-preset-btn').forEach(btn => {
+          const active = btn.dataset.pt === pt;
+          btn.className = `prune-preset-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${active ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-700 border-slate-200'}`;
+        });
+      } else {
+        renderRecordModal(false);
+      }
     }
 
     function openAddCustomPotDialog() {
@@ -1563,19 +1648,20 @@
       saveState(); renderRecordModal(); showToast(`已移除自定义规格「${spec}」`);
     }
 
-    function renderRecordModal() {
+    function renderRecordModal(isFirstOpen = false) {
       const s = recForm;
       const root = document.getElementById('modal-root');
+      const prevScroll = isFirstOpen ? 0 : (root.querySelector('.modal-scroll')?.scrollTop || 0);
       const totalWater = Number((s.tankSize * s.tankCount).toFixed(1));
       const needsChem = ['打药', '施肥', '灌根'].includes(s.type);
 
       root.innerHTML = `
-        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col animate-slide-up shadow-2xl">
+        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col ${isFirstOpen ? 'animate-slide-up' : ''} shadow-2xl">
           <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
             <h3 class="text-base font-bold text-slate-900">📋 记录农事作业 · ${escapeHtml(appState.farmName)}</h3>
             <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
           </div>
-          <div class="p-4 overflow-y-auto space-y-3.5 text-xs">
+          <div class="modal-scroll p-4 overflow-y-auto space-y-3.5 text-xs">
             <!-- 6项操作类型：换盆右侧增加剪叶 -->
             <div class="grid grid-cols-6 gap-1">
               ${['打药', '施肥', '浇水', '灌根', '换盆', '剪叶'].map(t => `
@@ -1741,27 +1827,33 @@
               <div class="bg-emerald-50/60 p-3 rounded-2xl border border-emerald-200/80 space-y-2.5">
                 <div class="grid grid-cols-2 gap-2">
                   <div>
-                    <label class="block text-[10px] font-bold ${s.activePotField === 'oldPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1">原盆规格 ${s.activePotField === 'oldPot' ? '(点下方填入)' : ''}</label>
-                    <input type="text" value="${escapeHtml(s.oldPot)}" onfocus="recForm.activePotField='oldPot'; renderRecordModal();" oninput="recForm.oldPot=this.value" placeholder="如：180#" class="w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${s.activePotField === 'oldPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}" />
+                    <label id="pot-old-lbl" class="block text-[10px] font-bold ${s.activePotField === 'oldPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1">原盆规格 ${s.activePotField === 'oldPot' ? '(点下方填入)' : ''}</label>
+                    <input id="pot-old-inp" type="text" value="${escapeHtml(s.oldPot)}" onfocus="setActivePotField('oldPot')" oninput="recForm.oldPot=this.value; refreshPotPresetHighlights();" placeholder="如：180#" class="w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${s.activePotField === 'oldPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}" />
                   </div>
                   <div>
-                    <label class="block text-[10px] font-bold ${s.activePotField === 'newPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1">新盆规格 ${s.activePotField === 'newPot' ? '(点下方填入)' : ''}</label>
-                    <input type="text" value="${escapeHtml(s.newPot)}" onfocus="recForm.activePotField='newPot'; renderRecordModal();" oninput="recForm.newPot=this.value" placeholder="如：240#" class="w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${s.activePotField === 'newPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}" />
+                    <label id="pot-new-lbl" class="block text-[10px] font-bold ${s.activePotField === 'newPot' ? 'text-emerald-700' : 'text-slate-500'} mb-1">新盆规格 ${s.activePotField === 'newPot' ? '(点下方填入)' : ''}</label>
+                    <input id="pot-new-inp" type="text" value="${escapeHtml(s.newPot)}" onfocus="setActivePotField('newPot')" oninput="recForm.newPot=this.value; refreshPotPresetHighlights();" placeholder="如：240#" class="w-full bg-white rounded-xl px-2.5 py-1.5 font-bold ${s.activePotField === 'newPot' ? 'border-2 border-emerald-600' : 'border border-slate-200'}" />
                   </div>
                 </div>
                 <div class="space-y-1.5">
                   <div class="flex items-center justify-between text-[10px]">
                     <span class="font-bold text-emerald-800">常见规格快捷选填</span>
                     <div class="flex items-center gap-2">
-                      ${appState.customPotSpecs.length ? `<button type="button" onclick="manageCustomPotMode=!manageCustomPotMode; renderRecordModal();" class="text-slate-500 underline">${manageCustomPotMode ? '完成管理' : '管理自定义'}</button>` : ''}
+                      ${appState.customPotSpecs.length ? `<button type="button" onclick="manageCustomPotMode=!manageCustomPotMode; renderRecordModal(false);" class="text-slate-500 underline">${manageCustomPotMode ? '完成管理' : '管理自定义'}</button>` : ''}
                       <button type="button" onclick="openAddCustomPotDialog()" class="text-emerald-700 font-bold">+ 自定义规格</button>
                     </div>
                   </div>
                   <div class="flex flex-wrap gap-1.5">
-                    ${DEFAULT_POT_SPECS.map(sp => `<button type="button" onclick="selectPotPreset('${sp}')" class="px-2 py-1 rounded-lg bg-white border border-emerald-200 text-[11px] font-semibold text-slate-700 active:bg-emerald-700 active:text-white">${sp}</button>`).join('')}
+                    ${DEFAULT_POT_SPECS.map(sp => {
+                      const active = (s[s.activePotField || 'newPot'] || '') === sp;
+                      return `<button type="button" data-spec="${sp}" data-custom="0" onclick="selectPotPreset('${sp}')" class="pot-preset-btn px-2 py-1 rounded-lg border text-[11px] ${active ? 'bg-emerald-700 border-emerald-700 font-bold text-white shadow-sm' : 'bg-white border-emerald-200 font-semibold text-slate-700'}">${sp}</button>`;
+                    }).join('')}
                     ${appState.customPotSpecs.map(sp => manageCustomPotMode
                       ? `<button type="button" onclick="deleteCustomPotSpec('${escapeHtml(sp)}')" class="px-2 py-1 rounded-lg bg-rose-50 border border-rose-300 text-[11px] font-bold text-rose-700">${escapeHtml(sp)} ✕</button>`
-                      : `<button type="button" onclick="selectPotPreset('${escapeHtml(sp)}')" class="px-2 py-1 rounded-lg bg-emerald-100 border border-emerald-300 text-[11px] font-bold text-emerald-900">${escapeHtml(sp)}</button>`
+                      : (() => {
+                          const active = (s[s.activePotField || 'newPot'] || '') === sp;
+                          return `<button type="button" data-spec="${escapeHtml(sp)}" data-custom="1" onclick="selectPotPreset('${escapeHtml(sp)}')" class="pot-preset-btn px-2 py-1 rounded-lg border text-[11px] font-bold ${active ? 'bg-emerald-700 border-emerald-700 text-white shadow-sm' : 'bg-emerald-100 border-emerald-300 text-emerald-900'}">${escapeHtml(sp)}</button>`;
+                        })()
                     ).join('')}
                   </div>
                 </div>
@@ -1772,11 +1864,11 @@
                   </div>
                   <div class="col-span-2">
                     <label class="block text-[10px] font-bold text-slate-500 mb-1">配土基质</label>
-                    <input type="text" value="${escapeHtml(s.substrate)}" oninput="recForm.substrate=this.value" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold" />
+                    <input id="rec-substrate-inp" type="text" value="${escapeHtml(s.substrate)}" oninput="recForm.substrate=this.value" class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold" />
                   </div>
                 </div>
                 <div class="flex flex-wrap gap-1">
-                  ${DEFAULT_SUBSTRATE_PRESETS.map(sub => `<button type="button" onclick="recForm.substrate='${sub}'; renderRecordModal();" class="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-semibold text-emerald-800">${sub}</button>`).join('')}
+                  ${DEFAULT_SUBSTRATE_PRESETS.map(sub => `<button type="button" onclick="selectSubstratePreset('${sub}')" class="px-2 py-0.5 rounded-full bg-white border border-emerald-200 text-[10px] font-semibold text-emerald-800 active:bg-emerald-700 active:text-white">${sub}</button>`).join('')}
                 </div>
               </div>
             ` : ''}
@@ -1787,9 +1879,9 @@
                 <div>
                   <label class="block text-[10px] font-bold text-slate-500 mb-1">剪叶 / 修剪目的</label>
                   <div class="flex flex-wrap gap-1.5 mb-1.5">
-                    ${DEFAULT_PRUNE_TYPES.map(pt => `<button type="button" onclick="recForm.pruneType='${pt}'; renderRecordModal();" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${s.pruneType === pt ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-700 border-slate-200'}">${pt}</button>`).join('')}
+                    ${DEFAULT_PRUNE_TYPES.map(pt => `<button type="button" data-pt="${pt}" onclick="selectPruneTypePreset('${pt}')" class="prune-preset-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold border ${s.pruneType === pt ? 'bg-teal-700 text-white border-teal-700' : 'bg-white text-slate-700 border-slate-200'}">${pt}</button>`).join('')}
                   </div>
-                  <input type="text" value="${escapeHtml(s.pruneType)}" oninput="recForm.pruneType=this.value" placeholder="可手动输入具体剪叶方式..." class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold" />
+                  <input id="rec-prune-inp" type="text" value="${escapeHtml(s.pruneType)}" oninput="recForm.pruneType=this.value" placeholder="可手动输入具体剪叶方式..." class="w-full bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 font-semibold" />
                 </div>
                 <div class="grid grid-cols-3 gap-2">
                   <div>
@@ -1820,6 +1912,10 @@
           </div>
         </div>
       `;
+      if (!isFirstOpen) {
+        const sc = root.querySelector('.modal-scroll');
+        if (sc) sc.scrollTop = prevScroll;
+      }
     }
 
     function deductInventory(kind, name, usedAmount, usedUnit) {
@@ -2009,9 +2105,10 @@
         photos: []
       };
       const root = document.getElementById('modal-root');
-      if (root.classList.contains('hidden')) pushBackGuard();
+      const isFirstOpen = root.classList.contains('hidden');
+      if (isFirstOpen) pushBackGuard();
       root.classList.remove('hidden');
-      renderIssueModal();
+      renderIssueModal(isFirstOpen);
     }
 
     function getIssueDetailOptions(category) {
@@ -2034,18 +2131,19 @@
       renderIssueModal();
     }
 
-    function renderIssueModal() {
+    function renderIssueModal(isFirstOpen = false) {
       const s = issueForm;
       const root = document.getElementById('modal-root');
+      const prevScroll = isFirstOpen ? 0 : (root.querySelector('.modal-scroll')?.scrollTop || 0);
       const detailOpts = getIssueDetailOptions(s.issueCategory);
 
       root.innerHTML = `
-        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col animate-slide-up shadow-2xl">
+        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col ${isFirstOpen ? 'animate-slide-up' : ''} shadow-2xl">
           <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
             <h3 class="text-base font-bold text-slate-900">📷 记录巡查问题 · ${escapeHtml(appState.farmName)}</h3>
             <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
           </div>
-          <div class="p-4 overflow-y-auto space-y-3.5 text-xs">
+          <div class="modal-scroll p-4 overflow-y-auto space-y-3.5 text-xs">
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="block font-bold text-slate-500 mb-1">发现区域</label>
@@ -2124,6 +2222,10 @@
           </div>
         </div>
       `;
+      if (!isFirstOpen) {
+        const sc = root.querySelector('.modal-scroll');
+        if (sc) sc.scrollTop = prevScroll;
+      }
     }
 
     function saveIssueForm() {
@@ -2155,9 +2257,25 @@
       return appState.aiProfiles.find(p => p.id === appState.activeAiProfileId) || appState.aiProfiles[0];
     }
 
-    // 通用 POST JSON：在 HBuilderX / 5+App 打包环境中自动使用原生请求绕过 CORS 跨域拦截
+    // 通用 POST JSON：优先走 Capacitor 原生 CapacitorHttp 或 5+App 原生请求彻底绕过 CORS 跨域拦截
     function httpPostJson(url, headers, payload, timeoutMs = 45000) {
       return new Promise((resolve, reject) => {
+        const capHttp = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.CapacitorHttp;
+        if (capHttp && typeof capHttp.post === 'function') {
+          capHttp.post({
+            url,
+            headers: headers || {},
+            data: payload,
+            connectTimeout: timeoutMs,
+            readTimeout: timeoutMs
+          }).then(res => {
+            const text = typeof res.data === 'string' ? res.data : JSON.stringify(res.data ?? {});
+            resolve({ ok: res.status >= 200 && res.status < 300, status: res.status, text });
+          }).catch(err => {
+            reject(new Error(err?.message || String(err || 'CapacitorHttp 原生请求失败')));
+          });
+          return;
+        }
         const bodyStr = JSON.stringify(payload);
         if (window.plus && plus.net && plus.net.XMLHttpRequest) {
           try {
@@ -2226,7 +2344,18 @@
 原始返回：${raw}`;
       }
       if (raw.includes('HTTP 404')) {
-        return `接口地址或模型 ID 不存在（404）。智谱国内站地址应为：https://open.bigmodel.cn/api/paas/v4/chat/completions
+        if (prof?.provider === 'gemini') {
+          return `Gemini 模型 ID 或接口地址不存在（404）。请确认：
+1. 模型 ID 填新版免费模型 gemini-3.5-flash-lite（不要带 models/ 前缀）；
+2. 接口地址保持 https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent
+原始返回：${raw}`;
+        }
+        const ep = String(prof?.endpoint || '');
+        if (ep.includes('bigmodel.cn') || ep.includes('z.ai')) {
+          return `智谱接口地址或模型 ID 不存在（404）。国内站地址应为：https://open.bigmodel.cn/api/paas/v4/chat/completions
+原始返回：${raw}`;
+        }
+        return `接口地址或模型 ID 不存在（404），请核对接口地址与模型 ID 拼写。
 原始返回：${raw}`;
       }
       return raw;
@@ -2408,13 +2537,22 @@
           </div>
         </div>
 
-        <!-- 问答历史 -->
+        <!-- 问答历史（支持单条删除与一键清空） -->
+        ${appState.aiQaHistory.length ? `
+          <div class="flex items-center justify-between px-1 text-[11px]">
+            <span class="font-bold text-slate-500">💬 问答记录 (${appState.aiQaHistory.length}条)</span>
+            <button onclick="clearAllAiQa()" class="text-rose-600 font-bold active:opacity-70">🗑️ 清空全部</button>
+          </div>
+        ` : ''}
         <div class="space-y-2.5">
-          ${appState.aiQaHistory.map(item => `
+          ${appState.aiQaHistory.map((item, idx) => `
             <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2 text-xs">
               <div class="flex items-start justify-between gap-2">
-                <div class="font-bold text-slate-900">问：${escapeHtml(item.question)}</div>
-                <span class="text-[10px] text-slate-400 shrink-0">${escapeHtml(item.time)}</span>
+                <div class="font-bold text-slate-900 flex-1 min-w-0">问：${escapeHtml(item.question)}</div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="text-[10px] text-slate-400">${escapeHtml(item.time)}</span>
+                  <button onclick="deleteAiQaItem('${escapeHtml(item.id || '')}', ${idx})" class="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 text-[10px] font-bold active:bg-rose-100">删除</button>
+                </div>
               </div>
               ${item.image ? `<img src="${item.image}" onclick="openLightbox('${item.image}')" class="h-20 rounded-xl object-cover border border-slate-200" />` : ''}
               <div class="bg-agri-50/60 rounded-xl p-3 text-slate-700 whitespace-pre-wrap leading-relaxed border border-agri-100">${escapeHtml(item.answer)}</div>
@@ -2423,6 +2561,43 @@
           `).join('') || `<div class="text-center py-8 text-xs text-slate-400">上传病叶/虫害照片并提问，AI 将结合 200L/140L 药桶直接解答</div>`}
         </div>
       `;
+    }
+
+    function deleteAiQaItem(id, idx) {
+      showDialog({
+        title: '删除问答记录',
+        html: '确定要删除这条 AI 问答记录吗？',
+        buttons: [
+          {
+            text: '确认删除',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
+            onClick: () => {
+              if (id) appState.aiQaHistory = appState.aiQaHistory.filter(x => x.id !== id);
+              else appState.aiQaHistory.splice(idx, 1);
+              saveState(); renderCurrentTab(); showToast('已删除该条问答记录');
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function clearAllAiQa() {
+      showDialog({
+        title: '清空全部问答记录',
+        html: `确定要清空全部 <b>${appState.aiQaHistory.length}</b> 条 AI 问答记录吗？清空后无法恢复。`,
+        buttons: [
+          {
+            text: '确认清空',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
+            onClick: () => {
+              appState.aiQaHistory = [];
+              saveState(); renderCurrentTab(); showToast('已清空全部问答记录');
+            }
+          },
+          { text: '取消' }
+        ]
+      });
     }
 
     function openAddQuickPromptDialog() {
@@ -2507,18 +2682,64 @@
           </button>
         </div>
 
+        ${appState.aiPlanHistory.length ? `
+          <div class="flex items-center justify-between px-1 text-[11px]">
+            <span class="font-bold text-slate-500">📋 历史工作分析 (${appState.aiPlanHistory.length}条)</span>
+            <button onclick="clearAllAiPlan()" class="text-rose-600 font-bold active:opacity-70">🗑️ 清空全部</button>
+          </div>
+        ` : ''}
         <div class="space-y-2.5">
-          ${appState.aiPlanHistory.map(p => `
+          ${appState.aiPlanHistory.map((p, idx) => `
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2 text-xs">
-              <div class="flex items-center justify-between text-[11px] text-slate-400">
-                <span class="font-bold text-agri-800">📌 工作推荐 · ${escapeHtml(p.source)}</span>
-                <span>${escapeHtml(p.time)}</span>
+              <div class="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span class="font-bold text-agri-800 truncate">📌 工作推荐 · ${escapeHtml(p.source)}</span>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span>${escapeHtml(p.time)}</span>
+                  <button onclick="deleteAiPlanItem('${escapeHtml(p.id || '')}', ${idx})" class="px-1.5 py-0.5 rounded-md bg-rose-50 text-rose-600 text-[10px] font-bold active:bg-rose-100">删除</button>
+                </div>
               </div>
               <div class="whitespace-pre-wrap leading-relaxed text-slate-700">${escapeHtml(p.content)}</div>
             </div>
           `).join('') || `<div class="text-center py-10 text-xs text-slate-400">点击上方按钮，自动分析本苗圃近期记录与巡查问题</div>`}
         </div>
       `;
+    }
+
+    function deleteAiPlanItem(id, idx) {
+      showDialog({
+        title: '删除工作分析记录',
+        html: '确定要删除这条工作分析记录吗？',
+        buttons: [
+          {
+            text: '确认删除',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
+            onClick: () => {
+              if (id) appState.aiPlanHistory = appState.aiPlanHistory.filter(x => x.id !== id);
+              else appState.aiPlanHistory.splice(idx, 1);
+              saveState(); renderCurrentTab(); showToast('已删除该条工作分析');
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function clearAllAiPlan() {
+      showDialog({
+        title: '清空工作分析记录',
+        html: `确定要清空本苗圃全部 <b>${appState.aiPlanHistory.length}</b> 条工作分析记录吗？`,
+        buttons: [
+          {
+            text: '确认清空',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
+            onClick: () => {
+              appState.aiPlanHistory = [];
+              saveState(); renderCurrentTab(); showToast('已清空工作分析记录');
+            }
+          },
+          { text: '取消' }
+        ]
+      });
     }
 
     async function runNextStepAnalysis() {
@@ -2800,13 +3021,27 @@
               </div>
             </div>
 
-            <input type="text" value="${escapeHtml(appState.dictSearch)}" oninput="appState.dictSearch=this.value; renderCurrentTab();" placeholder="搜索${escapeHtml(appState.categoryLabels[tab])}..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold outline-none focus:border-agri-600" />
+            <input type="text" value="${escapeHtml(appState.dictSearch)}" oninput="appState.dictSearch=this.value; updateDictItemsView();" placeholder="搜索${escapeHtml(appState.categoryLabels[tab])}..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold outline-none focus:border-agri-600" />
 
             <!-- 内容区（全分类防误删：均需点击进入弹窗才可编辑/二次确认删除） -->
-            ${isInv ? renderInvItems(tab, filtered) : renderSimpleDictItems(tab, filtered)}
+            <div id="dict-items-container">${isInv ? renderInvItems(tab, filtered) : renderSimpleDictItems(tab, filtered)}</div>
           </div>
         </div>
       `;
+    }
+
+    function updateDictItemsView() {
+      const box = document.getElementById('dict-items-container');
+      if (!box) return;
+      const tab = appState.dictTab;
+      const isInv = tab === 'pesticides' || tab === 'fertilizers';
+      const rawList = appState.dictionaries[tab] || [];
+      const q = (appState.dictSearch || '').trim().toLowerCase();
+      const filtered = rawList.filter(item => {
+        const name = isInv ? item.name : item;
+        return !q || name.toLowerCase().includes(q);
+      });
+      box.innerHTML = isInv ? renderInvItems(tab, filtered) : renderSimpleDictItems(tab, filtered);
     }
 
     function renderInvItems(tab, items) {
@@ -3232,6 +3467,7 @@
       const totalRec = appState.nurseries.reduce((s, n) => s + (n.records?.length || 0), 0);
       const totalIss = appState.nurseries.reduce((s, n) => s + (n.issues?.length || 0), 0);
       const totalPhotos = appState.nurseries.reduce((s, n) => s + (n.issues || []).reduce((ps, i) => ps + (i.photos?.length || 0), 0), 0);
+      const hasNativeShare = !!(window.Capacitor?.Plugins?.Filesystem && window.Capacitor?.Plugins?.Share);
       body.innerHTML = `
         <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3 text-xs">
           <div class="flex items-center justify-between">
@@ -3243,23 +3479,168 @@
             <div><div class="font-bold text-slate-900 text-sm">${totalIss}</div>总问题</div>
             <div><div class="font-bold text-slate-900 text-sm">${totalPhotos}</div>现场照片</div>
           </div>
-          <button onclick="exportJsonBackup()" class="w-full py-3 rounded-xl bg-agri-700 text-white font-bold shadow-sm active:scale-[0.98]">📤 导出 / 分享全部苗圃备份 (JSON)</button>
+          <button onclick="exportJsonBackup(true)" class="w-full py-3 rounded-xl bg-agri-700 text-white font-bold shadow-sm active:scale-[0.98]">📤 导出 / 分享全部苗圃备份 (JSON)</button>
+          <button onclick="openExportTextDialog()" class="w-full py-2.5 rounded-xl bg-agri-50 text-agri-800 border border-agri-200 font-bold active:bg-agri-100">📋 复制备份文本（微信 / 备忘录直接发）</button>
           <label class="block w-full py-3 rounded-xl bg-slate-100 text-slate-800 font-bold text-center cursor-pointer active:bg-slate-200">
             📥 从备份文件恢复 / 合并数据
-            <input type="file" accept=".json,application/json" onchange="handleImportBackupFile(this)" class="hidden" />
+            <input type="file" accept=".json,application/json,text/plain,*/*" onchange="handleImportBackupFile(this)" class="hidden" />
           </label>
-          <button onclick="openPasteBackupDialog()" class="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold">📋 粘贴 JSON 文本恢复（兜底方案）</button>
+          <button onclick="openPasteBackupDialog()" class="w-full py-2.5 rounded-xl border border-slate-200 text-slate-600 font-bold">📥 粘贴 JSON 文本恢复（换机通用）</button>
+          <p class="text-[10px] text-slate-400 leading-relaxed">
+            ${hasNativeShare
+              ? '✅ 原生文件分享组件已就绪，点导出可直接发微信或存入手机文件。'
+              : '💡 若手机 APK 未打包原生分享插件，点击导出会自动提供一键复制与轻量文本备份，直接粘贴到微信文件传输助手保存即可。'}
+          </p>
         </div>
       `;
     }
 
-    function buildBackupJsonString() {
-      return JSON.stringify({ app: '田间管家', exportedAt: new Date().toISOString(), ...getPersistPayload() }, null, 2);
+    function buildBackupJsonString(includePhotos = true) {
+      const payload = JSON.parse(JSON.stringify(getPersistPayload()));
+      if (!includePhotos) {
+        (payload.nurseries || []).forEach(n => {
+          (n.issues || []).forEach(i => { i.photos = []; });
+        });
+        (payload.aiQaHistory || []).forEach(q => { q.image = null; });
+      }
+      return JSON.stringify({ app: '田间管家', exportedAt: new Date().toISOString(), includePhotos, ...payload }, null, 2);
     }
 
-    async function exportJsonBackup() {
-      const jsonStr = buildBackupJsonString();
-      const fileName = `田间管家备份_${nowLocalISO().slice(0, 10)}.json`;
+    async function copyTextReliable(text) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch (e) {}
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        ta.style.top = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return !!ok;
+      } catch (e) {
+        return false;
+      }
+    }
+
+    function formatByteSize(str) {
+      const kb = (str.length * 1.2) / 1024;
+      return kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${Math.max(1, Math.round(kb))} KB`;
+    }
+
+    function openExportTextDialog(tipMsg = '') {
+      const fullStr = buildBackupJsonString(true);
+      const liteStr = buildBackupJsonString(false);
+      showDialog({
+        title: '📋 备份文本导出与分享',
+        html: `
+          <div class="space-y-2.5 text-left">
+            ${tipMsg ? `<div class="bg-amber-50 border border-amber-200 rounded-xl p-2 text-[11px] text-amber-900">${escapeHtml(tipMsg)}</div>` : ''}
+            <div class="text-[11px] text-slate-600 leading-relaxed">
+              可将备份文本复制到<b>微信文件传输助手</b>或<b>手机备忘录</b>保存，换机时点「粘贴 JSON 文本恢复」即可导入。
+            </div>
+            <div class="grid grid-cols-2 gap-2 text-[10px] text-center">
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-2">
+                <div class="font-bold text-slate-800">完整备份(含照片)</div>
+                <div class="text-slate-500 mt-0.5">约 ${formatByteSize(fullStr)}</div>
+              </div>
+              <div class="bg-agri-50 border border-agri-200 rounded-xl p-2">
+                <div class="font-bold text-agri-900">轻量备份(不含照片)</div>
+                <div class="text-agri-700 mt-0.5">约 ${formatByteSize(liteStr)}</div>
+              </div>
+            </div>
+            <textarea id="export-bak-preview" readonly rows="4" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2 text-[10px] font-mono text-slate-600">${escapeHtml(liteStr.slice(0, 600))}${liteStr.length > 600 ? '\n...(点击下方按钮一键复制完整内容)' : ''}</textarea>
+          </div>
+        `,
+        buttons: [
+          {
+            text: '📋 一键复制完整备份（含照片）',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            keepOpen: true,
+            onClick: async () => {
+              const ok = await copyTextReliable(fullStr);
+              if (ok) showToast(`已复制完整备份（约 ${formatByteSize(fullStr)}）`);
+              else showToast('复制失败，数据过大请改用下方轻量备份', 'error');
+            }
+          },
+          {
+            text: '⚡ 一键复制轻量备份（不含照片，微信秒发）',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-50 text-agri-800 border border-agri-200',
+            keepOpen: true,
+            onClick: async () => {
+              const ok = await copyTextReliable(liteStr);
+              if (ok) showToast(`已复制轻量备份（约 ${formatByteSize(liteStr)}），可发微信保存`);
+              else showToast('剪贴板受限，请手动全选文本框复制', 'error');
+            }
+          },
+          { text: '关闭' }
+        ]
+      });
+    }
+
+    async function exportJsonBackup(includePhotos = true) {
+      const jsonStr = buildBackupJsonString(includePhotos);
+      const fileName = `tianjian_backup_${nowLocalISO().slice(0, 10)}.json`;
+
+      // 1. 优先使用 Capacitor 原生 Filesystem + Share（APK 内真·导出分享 .json 文件）
+      const capFs = window.Capacitor?.Plugins?.Filesystem;
+      const capShare = window.Capacitor?.Plugins?.Share;
+      if (capFs && capShare) {
+        try {
+          showToast('正在生成备份文件...', 'info');
+          const writeRes = await capFs.writeFile({
+            path: fileName,
+            data: jsonStr,
+            directory: 'CACHE',
+            encoding: 'utf8'
+          });
+          await capShare.share({
+            title: '田间管家数据备份',
+            text: `田间管家全部苗圃备份 (${nowLocalISO().slice(0, 10)})`,
+            url: writeRes.uri,
+            dialogTitle: '分享或保存备份文件 (.json)'
+          });
+          showToast('已调起系统分享导出');
+          return;
+        } catch (e) {
+          const msg = String(e?.message || e || '');
+          if (/cancel/i.test(msg)) return;
+        }
+      }
+
+      // 2. HBuilderX / 5+App 原生文件写入 + 系统分享
+      if (window.plus && plus.io && plus.share) {
+        try {
+          await new Promise((resolve, reject) => {
+            plus.io.requestFileSystem(plus.io.PUBLIC_DOWNLOADS || plus.io.PRIVATE_DOC, fs => {
+              fs.root.getFile(fileName, { create: true }, fileEntry => {
+                fileEntry.createWriter(writer => {
+                  writer.onwriteend = () => {
+                    plus.share.sendWithSystem({ content: '田间管家数据备份', pictures: [], href: fileEntry.toLocalURL() }, resolve, reject);
+                  };
+                  writer.onerror = reject;
+                  writer.write(jsonStr);
+                }, reject);
+              }, reject);
+            }, reject);
+          });
+          showToast('已调起系统分享');
+          return;
+        } catch (e) {}
+      }
+
+      // 3. 现代浏览器原生文件分享（Chrome / Safari 等）
+      const isCapNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+      const isAndroidWv = /; wv\)/i.test(navigator.userAgent || '');
       const blob = new Blob([jsonStr], { type: 'application/json' });
       try {
         const file = new File([blob], fileName, { type: 'application/json' });
@@ -3268,19 +3649,26 @@
           showToast('已调起系统分享导出');
           return;
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+
+      // 4. 若在 Android APK WebView 中且未装原生 Share 插件，禁止假下载，直接弹窗提供一键复制与文本分享
+      if (isCapNative || isAndroidWv) {
+        openExportTextDialog('当前 APK 尚未打包原生文件分享插件，安卓 WebView 不支持直接下载文件。可直接点下方一键复制备份，或使用最新 GitHub Actions 配置重新打包以启用微信/文件分享。');
+        return;
+      }
+
+      // 5. 普通电脑/手机浏览器直接下载 .json 文件
       try {
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url; a.download = fileName;
         document.body.appendChild(a); a.click(); a.remove();
-        URL.revokeObjectURL(url);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
         showToast('备份文件已下载');
       } catch (e) {
-        if (navigator.clipboard) {
-          await navigator.clipboard.writeText(jsonStr);
-          showToast('已复制备份文本到剪贴板', 'info');
-        }
+        openExportTextDialog('浏览器下载受限，请使用下方一键复制备份文本。');
       }
     }
 
