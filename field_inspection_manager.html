@@ -1,0 +1,2418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#166534" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="田间管家" />
+  <title>田间管家 - 农事管理与田间巡查</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%2315803d'/><text y='.9em' x='50%' text-anchor='middle' font-size='64'>🌿</text></svg>">
+  <!-- 打包脚本会自动将下方 CDN 替换为本地离线文件以支持大棚无网环境 -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    if (window.tailwind) {
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              agri: {
+                50: '#f0fdf4',
+                100: '#dcfce7',
+                200: '#bbf7d0',
+                500: '#22c55e',
+                600: '#16a34a',
+                700: '#15803d',
+                800: '#166534',
+                900: '#14532d',
+              }
+            }
+          }
+        }
+      };
+    }
+  </script>
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      margin: 0; padding: 0;
+      width: 100%; height: 100%;
+      background-color: #f6f8f7;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei", sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      color: #1e293b;
+      user-select: none;
+      overscroll-behavior-y: none;
+    }
+    input, textarea, select { user-select: text; }
+    #app-shell {
+      width: 100%;
+      height: 100vh;
+      height: 100dvh;
+      margin: 0 auto;
+      background-color: #f6f8f7;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    /* 仅在桌面浏览器非独立模式下居中呈现；打包为 APK 或手机打开时自动 100% 全屏 */
+    @media (min-width: 640px) {
+      body:not(.is-native-app) {
+        background-color: #e2e8f0;
+        padding: 16px 0;
+        display: flex; align-items: center; justify-content: center;
+        min-height: 100vh;
+        box-sizing: border-box;
+      }
+      body:not(.is-native-app) #app-shell {
+        max-width: 430px;
+        height: min(880px, calc(100vh - 32px));
+        border-radius: 30px;
+        box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+        border: 5px solid #1e293b;
+      }
+    }
+    .safe-top { padding-top: calc(14px + var(--sat)); }
+    .safe-bottom { padding-bottom: calc(6px + var(--sab)); }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    @keyframes slideUp { from { transform: translateY(100%); opacity: 0.6; } to { transform: translateY(0); opacity: 1; } }
+    .animate-slide-up { animation: slideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes slideRight { from { transform: translateX(100%); } to { transform: translateX(0); } }
+    .animate-slide-right { animation: slideRight 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+    .animate-fade-in { animation: fadeIn 0.18s ease-out forwards; }
+    .long-press-active { transform: scale(0.93); box-shadow: 0 0 0 2px #15803d; }
+    #toast-container { pointer-events: none; }
+  </style>
+</head>
+<body>
+  <div id="app-shell">
+    <!-- 顶部固定导航栏：适配全面屏刘海安全区 -->
+    <header class="bg-gradient-to-r from-agri-800 to-agri-700 text-white px-4 safe-top pb-3 flex items-center justify-between shrink-0 shadow-sm z-20">
+      <div class="min-w-0" onclick="editFarmName()">
+        <div class="flex items-center gap-1.5">
+          <span class="text-lg leading-none">🌿</span>
+          <h1 class="text-base font-bold leading-tight tracking-wide truncate">田间管家</h1>
+        </div>
+        <p id="header-meta" class="text-[11px] text-agri-100 leading-tight mt-0.5 truncate">加载中...</p>
+      </div>
+      <button onclick="openPlantLibrary()" class="shrink-0 flex items-center gap-1.5 bg-white text-agri-800 hover:bg-agri-50 active:scale-95 transition-all px-3 py-1.5 rounded-full text-xs font-bold shadow-sm">
+        <span>🪴</span>
+        <span>植物库</span>
+      </button>
+    </header>
+
+    <!-- 主内容滚动区 -->
+    <main id="main-content" class="flex-1 overflow-y-auto no-scrollbar pb-24 px-3.5 pt-3 relative"></main>
+
+    <!-- 底部固定 5 栏导航：适配全面屏底部手势条安全区 -->
+    <nav class="bg-white border-t border-slate-200/90 px-2 pt-1.5 safe-bottom grid grid-cols-5 gap-1 shrink-0 z-20 shadow-[0_-4px_16px_rgba(0,0,0,0.05)]">
+      <button onclick="switchTab('records')" data-tab="records" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+        <span class="text-[11px] font-semibold">农事</span>
+      </button>
+      <button onclick="switchTab('issues')" data-tab="issues" class="nav-btn relative flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors">
+        <span id="nav-issue-badge" class="hidden absolute top-0.5 right-3 min-w-[16px] h-4 px-1 bg-rose-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center">0</span>
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+        <span class="text-[11px] font-semibold">问题</span>
+      </button>
+      <button onclick="switchTab('ai')" data-tab="ai" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+        <span class="text-[11px] font-semibold">AI参谋</span>
+      </button>
+      <button onclick="switchTab('stats')" data-tab="stats" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z"/><path stroke-linecap="round" stroke-linejoin="round" d="M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"/></svg>
+        <span class="text-[11px] font-semibold">统计</span>
+      </button>
+      <button onclick="switchTab('settings')" data-tab="settings" class="nav-btn flex flex-col items-center justify-center py-1.5 rounded-xl transition-colors">
+        <svg class="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span class="text-[11px] font-semibold">管理</span>
+      </button>
+    </nav>
+
+    <!-- 悬浮操作按钮、全屏植物库、底部抽屉、居中对话框、图片灯箱、Toast -->
+    <div id="fab-container" class="absolute right-4 bottom-20 z-20" style="bottom: calc(80px + var(--sab));"></div>
+    <div id="plant-overlay" class="hidden absolute inset-0 z-30 bg-[#f6f8f7] flex flex-col"></div>
+    <div id="modal-root" class="hidden absolute inset-0 z-40 bg-slate-900/50 backdrop-blur-[2px] flex flex-col justify-end"></div>
+    <div id="dialog-root" class="hidden absolute inset-0 z-50 bg-slate-900/55 backdrop-blur-[2px] flex items-center justify-center p-4"></div>
+    <div id="lightbox-root" class="hidden absolute inset-0 z-50 bg-black/92 flex flex-col items-center justify-center p-4"></div>
+    <div id="toast-container" class="absolute top-16 left-4 right-4 z-50 flex flex-col items-center gap-2" style="top: calc(64px + var(--sat));"></div>
+  </div>
+
+  <script>
+    /*************************************************************************
+     * 0. 真机 APK / PWA 环境检测与大容量 IndexedDB 存储引擎
+     *************************************************************************/
+    (function detectNativeEnv() {
+      const isNative = !!(window.Capacitor || window.plus || window.matchMedia('(display-mode: standalone)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent));
+      if (isNative) document.body.classList.add('is-native-app');
+    })();
+
+    const STORAGE_KEY = 'field_manager_v4_data';
+    const IDB_NAME = 'TianjianGuanjiaDB';
+    const IDB_STORE = 'kv_store';
+
+    const IDBHelper = {
+      dbPromise: null,
+      open() {
+        if (this.dbPromise) return this.dbPromise;
+        this.dbPromise = new Promise((resolve, reject) => {
+          if (!window.indexedDB) { reject(new Error('NO_IDB')); return; }
+          const req = indexedDB.open(IDB_NAME, 1);
+          req.onupgradeneeded = e => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(IDB_STORE)) db.createObjectStore(IDB_STORE);
+          };
+          req.onsuccess = e => resolve(e.target.result);
+          req.onerror = e => reject(e.target.error);
+        });
+        return this.dbPromise;
+      },
+      async get(key) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      },
+      async set(key, value) {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(value, key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      },
+      async clear() {
+        const db = await this.open();
+        return new Promise((resolve, reject) => {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+    };
+
+    /*************************************************************************
+     * 1. 基础常量、规格化库存、20种植物档案、AI预设与默认多配置、示例数据
+     *************************************************************************/
+    const DEFAULT_CATEGORY_LABELS = {
+      pesticides: '农药库存',
+      fertilizers: '肥料库存',
+      diseases: '常见病害',
+      pests: '常见虫害',
+      areas: '作业区域',
+      plants: '植物种类'
+    };
+
+    const DEFAULT_PESTICIDES = [
+      { id: 'ps_1', name: '22.4%螺虫乙酯', specValue: 500, specUnit: 'ml', qty: 50, pkgUnit: '瓶', remainder: 0, refDilution: 2000 },
+      { id: 'ps_2', name: '25%吡唑醚菌酯', specValue: 500, specUnit: 'ml', qty: 18, pkgUnit: '瓶', remainder: 200, refDilution: 1500 },
+      { id: 'ps_3', name: '10%苯醚甲环唑', specValue: 500, specUnit: 'g', qty: 12, pkgUnit: '袋', remainder: 0, refDilution: 1500 },
+      { id: 'ps_4', name: '80%代森锰锌', specValue: 1000, specUnit: 'g', qty: 15, pkgUnit: '袋', remainder: 0, refDilution: 800 },
+      { id: 'ps_5', name: '50%多菌灵', specValue: 500, specUnit: 'g', qty: 20, pkgUnit: '袋', remainder: 0, refDilution: 800 },
+      { id: 'ps_6', name: '20%呋虫胺', specValue: 500, specUnit: 'g', qty: 10, pkgUnit: '袋', remainder: 0, refDilution: 2000 },
+      { id: 'ps_7', name: '10%虫螨腈', specValue: 500, specUnit: 'ml', qty: 14, pkgUnit: '瓶', remainder: 0, refDilution: 1500 },
+      { id: 'ps_8', name: '60g/L乙基多杀菌素', specValue: 100, specUnit: 'ml', qty: 24, pkgUnit: '瓶', remainder: 0, refDilution: 2000 },
+      { id: 'ps_9', name: '0.3%四霉素', specValue: 500, specUnit: 'ml', qty: 8, pkgUnit: '瓶', remainder: 0, refDilution: 1000 },
+      { id: 'ps_10', name: '240g/L噻呋酰胺', specValue: 200, specUnit: 'ml', qty: 10, pkgUnit: '瓶', remainder: 0, refDilution: 1500 },
+      { id: 'ps_11', name: '30%精甲·噁霉灵', specValue: 500, specUnit: 'ml', qty: 16, pkgUnit: '瓶', remainder: 0, refDilution: 1000 },
+      { id: 'ps_12', name: '1.8%阿维菌素', specValue: 500, specUnit: 'ml', qty: 12, pkgUnit: '瓶', remainder: 0, refDilution: 1500 },
+      { id: 'ps_13', name: '0.5%苦参碱', specValue: 500, specUnit: 'ml', qty: 9, pkgUnit: '瓶', remainder: 0, refDilution: 1000 },
+      { id: 'ps_14', name: '10%吡丙醚', specValue: 200, specUnit: 'ml', qty: 11, pkgUnit: '瓶', remainder: 0, refDilution: 1500 },
+      { id: 'ps_15', name: '40%辛硫磷', specValue: 1000, specUnit: 'ml', qty: 6, pkgUnit: '瓶', remainder: 0, refDilution: 1000 },
+      { id: 'ps_16', name: '2%春雷霉素', specValue: 500, specUnit: 'ml', qty: 8, pkgUnit: '瓶', remainder: 0, refDilution: 1000 },
+      { id: 'ps_17', name: '0.01%芸苔素内酯', specValue: 200, specUnit: 'ml', qty: 15, pkgUnit: '瓶', remainder: 0, refDilution: 3000 },
+      { id: 'ps_18', name: '25%噻虫嗪', specValue: 500, specUnit: 'g', qty: 10, pkgUnit: '袋', remainder: 0, refDilution: 2000 },
+      { id: 'ps_19', name: '20%噻菌铜', specValue: 500, specUnit: 'ml', qty: 12, pkgUnit: '瓶', remainder: 0, refDilution: 800 },
+      { id: 'ps_20', name: '5%甲维盐', specValue: 200, specUnit: 'g', qty: 9, pkgUnit: '袋', remainder: 0, refDilution: 2500 },
+      { id: 'ps_21', name: '10%精草铵膦', specValue: 1000, specUnit: 'ml', qty: 8, pkgUnit: '瓶', remainder: 0, refDilution: 200 },
+      { id: 'ps_22', name: '斜纹夜蛾核型多角体病毒', specValue: 100, specUnit: 'g', qty: 6, pkgUnit: '袋', remainder: 0, refDilution: 1500 },
+      { id: 'ps_23', name: '20%噻虫胺', specValue: 500, specUnit: 'g', qty: 2, pkgUnit: '袋', remainder: 0, refDilution: 2000 }
+    ];
+
+    const DEFAULT_FERTILIZERS = [
+      { id: 'ft_1', name: '硝酸钙', specValue: 25, specUnit: 'kg', qty: 8, pkgUnit: '袋', remainder: 0, refDilution: 1000 },
+      { id: 'ft_2', name: '硝酸钾', specValue: 25, specUnit: 'kg', qty: 6, pkgUnit: '袋', remainder: 0, refDilution: 1000 },
+      { id: 'ft_3', name: '磷酸一铵', specValue: 25, specUnit: 'kg', qty: 5, pkgUnit: '袋', remainder: 0, refDilution: 1200 },
+      { id: 'ft_4', name: '磷酸二氢钾', specValue: 1000, specUnit: 'g', qty: 14, pkgUnit: '袋', remainder: 0, refDilution: 1000 },
+      { id: 'ft_5', name: 'EDTA螯合铁', specValue: 1000, specUnit: 'g', qty: 6, pkgUnit: '袋', remainder: 0, refDilution: 2000 },
+      { id: 'ft_6', name: '花生麸发酵液', specValue: 200, specUnit: 'L', qty: 3, pkgUnit: '桶', remainder: 0, refDilution: 500 },
+      { id: 'ft_7', name: '平衡型水溶肥(20-20-20)', specValue: 5, specUnit: 'kg', qty: 10, pkgUnit: '袋', remainder: 0, refDilution: 1000 },
+      { id: 'ft_8', name: '自制A/B水培母液', specValue: 20, specUnit: 'L', qty: 4, pkgUnit: '桶', remainder: 0, refDilution: 1000 },
+      { id: 'ft_9', name: '腐熟豆粕有机液肥', specValue: 50, specUnit: 'L', qty: 2, pkgUnit: '桶', remainder: 0, refDilution: 500 },
+      { id: 'ft_10', name: '海藻酸生根剂', specValue: 1000, specUnit: 'ml', qty: 1, pkgUnit: '瓶', remainder: 300, refDilution: 1000 }
+    ];
+
+    const DEFAULT_DICTIONARIES = {
+      pesticides: DEFAULT_PESTICIDES,
+      fertilizers: DEFAULT_FERTILIZERS,
+      diseases: [
+        '炭疽病', '叶斑病(褐斑/黑斑)', '疫病/茎基腐病', '根腐病', '白绢病',
+        '枯萎病', '灰霉病', '白粉病', '锈病', '霜霉病', '煤污病',
+        '细菌性软腐病', '细菌性叶枯病', '猝倒病', '立枯病', '褐腐病',
+        '轮纹病', '黑星病', '病毒病', '生理性缺铁黄化',
+        '肥害烧根/焦尖', '日灼/低温冷害'
+      ],
+      pests: [
+        '蓟马', '红蜘蛛(叶螨)', '介壳虫', '蚜虫', '粉虱(白粉虱/烟粉虱)',
+        '斜纹夜蛾', '甜菜夜蛾', '卷叶螟', '潜叶蛾/斑潜蝇', '棕榈象甲',
+        '天牛(蛀干)', '蛴螬(地下害虫)', '根结线虫', '小黑飞(蕈蚊)',
+        '蜗牛/蛞蝓', '刺蛾', '毒蛾/毛虫', '尺蠖', '叶蝉/飞虱',
+        '椿象', '金龟子', '蚂蚁'
+      ],
+      areas: ['阴棚1', '阴棚2', '露天遮阴盆栽区', '陶粒水培大棚', '换盆缓苗区', '河沙越冬区', '母本扩繁区'],
+      plants: [
+        '鸭脚木', '柳叶鸭脚木', '春羽', '蔓绿绒', '黄花梨', '密叶猴耳环',
+        '澳洲细叶伞', '昆士兰瓶干树', '猴面包树', '鱼尾葵', '三药槟榔',
+        '冠山槟榔', '假槟榔', '大王椰', '散尾葵', '狐尾椰子',
+        '圣诞椰子', '天堂鸟', '棕竹', '朱蕉'
+      ]
+    };
+
+    const DEFAULT_PLANTS_DB = [
+      { id: 'pl_1', name: '鸭脚木', category: '观叶类', latin: '五加科 · Schefflera octophylla', mode: '阴棚盆栽 / 露天遮阴网 / 陶粒水培', habit: '遮阴 50%-70%，适温 18-30℃，越冬 ≥5℃；生长势旺，耐修剪。', substrate: '泥炭+椰糠+珍珠岩(5:3:2)，见干见湿，忌长期积水。', fertilizer: '平衡型水溶肥 1000 倍，每月补1次 EDTA螯合铁与硝酸钙。', diseases: ['叶斑病(褐斑/黑斑)', '炭疽病'], pests: ['蓟马', '红蜘蛛(叶螨)', '介壳虫'], treatments: [{ target: '蓟马/介壳虫', chem: '22.4%螺虫乙酯 / 60g/L乙基多杀菌素', dilution: 2000 }, { target: '叶斑/炭疽', chem: '25%吡唑醚菌酯 + 10%苯醚甲环唑', dilution: 1500 }] },
+      { id: 'pl_2', name: '柳叶鸭脚木', category: '观叶类', latin: '五加科 · Schefflera elegantissima', mode: '阴棚2精细盆栽 / 陶粒水培', habit: '遮阴 65%-75% 忌强光；适温 20-28℃，越冬 ≥8℃；嫩梢极易招蓟马。', substrate: '细泥炭+椰糠+珍珠岩，保持微湿不积水。', fertilizer: '薄肥勤施，平衡水溶肥 1200-1500 倍 + 海藻酸生根剂。', diseases: ['炭疽病', '根腐病'], pests: ['蓟马', '红蜘蛛(叶螨)'], treatments: [{ target: '嫩梢蓟马', chem: '60g/L乙基多杀菌素 / 10%虫螨腈', dilution: 2000 }, { target: '根腐预防', chem: '30%精甲·噁霉灵灌根', dilution: 1000 }] },
+      { id: 'pl_3', name: '春羽', category: '观叶类', latin: '天南星科 · Thaumatophyllum bipinnatifidum', mode: '阴棚盆栽 / 河沙越冬区', habit: '遮阴 60%-75%，适温 18-30℃，越冬 ≥6℃；喜温暖湿润。', substrate: '树皮+粗泥炭+珍珠岩(4:4:2) 粗颗粒防闷根。', fertilizer: '喜氮钾钙，施腐熟豆粕有机液肥或平衡水溶肥。', diseases: ['细菌性软腐病', '叶斑病(褐斑/黑斑)'], pests: ['红蜘蛛(叶螨)', '介壳虫'], treatments: [{ target: '细菌软腐/叶斑', chem: '20%噻菌铜 / 2%春雷霉素', dilution: 1000 }, { target: '炭疽/褐斑', chem: '10%苯醚甲环唑 + 80%代森锰锌', dilution: 1500 }] },
+      { id: 'pl_4', name: '蔓绿绒', category: '观叶类', latin: '天南星科 · Philodendron spp.', mode: '阴棚盆栽 / 陶粒水培大棚', habit: '遮阴 70%，适温 20-30℃，越冬 ≥10℃；气生根喜高湿。', substrate: '松树皮+椰块+泥炭+珍珠岩，高透气。', fertilizer: '薄肥勤施，EC 0.8-1.2，定期补 EDTA螯合铁。', diseases: ['细菌性叶枯病', '根腐病'], pests: ['红蜘蛛(叶螨)', '蓟马'], treatments: [{ target: '红蜘蛛/蓟马', chem: '1.8%阿维菌素 + 10%虫螨腈', dilution: 1500 }, { target: '根腐/茎基腐', chem: '30%精甲·噁霉灵 + 0.3%四霉素', dilution: 1000 }] },
+      { id: 'pl_5', name: '黄花梨', category: '珍贵乔木', latin: '豆科 · Dalbergia odorifera', mode: '露天遮阴盆栽区 / 大盆控根', habit: '成苗全日照，适温 22-34℃，越冬 ≥5℃；极怕积水烂根。', substrate: '黄心土+粗河沙+泥炭，排水极佳。', fertilizer: '控氮增磷钾，磷酸二氢钾、硝酸钾及花生麸发酵液。', diseases: ['炭疽病', '黑星病'], pests: ['天牛(蛀干)', '卷叶螟', '斜纹夜蛾'], treatments: [{ target: '卷叶螟/夜蛾', chem: '5%甲维盐', dilution: 2500 }, { target: '炭疽/黑星', chem: '25%吡唑醚菌酯', dilution: 1500 }] },
+      { id: 'pl_6', name: '密叶猴耳环', category: '珍贵乔木', latin: '豆科 · Archidendron clypearia', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 40%-60%，适温 20-30℃，越冬 ≥8℃。', substrate: '微酸性疏松腐殖土+河沙，忌碱性水。', fertilizer: '定期补 EDTA螯合铁防失绿，配合腐熟豆粕液肥。', diseases: ['叶斑病(褐斑/黑斑)'], pests: ['蚜虫', '蓟马', '尺蠖'], treatments: [{ target: '尺蠖/毛虫', chem: '5%甲维盐 + 0.5%苦参碱', dilution: 2000 }, { target: '蓟马/蚜虫', chem: '20%呋虫胺', dilution: 2000 }] },
+      { id: 'pl_7', name: '澳洲细叶伞', category: '观叶类', latin: '五加科 · Schefflera actinophylla var.', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 50%-65%，适温 18-30℃，越冬 ≥5℃；较耐旱。', substrate: '泥炭+珍珠岩+河沙，排水良好。', fertilizer: '平衡水溶肥 1000 倍，每 15 天追肥一次。', diseases: ['煤污病', '炭疽病'], pests: ['介壳虫', '红蜘蛛(叶螨)'], treatments: [{ target: '介壳虫', chem: '22.4%螺虫乙酯 + 10%吡丙醚', dilution: 1500 }, { target: '炭疽/煤污', chem: '50%多菌灵 / 10%苯醚甲环唑', dilution: 1000 }] },
+      { id: 'pl_8', name: '昆士兰瓶干树', category: '特色植物', latin: '锦葵科 · Brachychiton rupestris', mode: '露天遮阴盆栽区 / 换盆缓苗区', habit: '全日照或轻度遮阴，适温 20-35℃，越冬 ≥4℃。', substrate: '高比例粗河沙+火山岩+泥炭，严格控水防烂根。', fertilizer: '控氮增磷钾，磷酸二氢钾 + 硝酸钾促干膨大。', diseases: ['根腐病', '疫病/茎基腐病'], pests: ['红蜘蛛(叶螨)', '蚜虫'], treatments: [{ target: '根腐/茎腐', chem: '30%精甲·噁霉灵 + 240g/L噻呋酰胺', dilution: 1000 }, { target: '红蜘蛛', chem: '1.8%阿维菌素', dilution: 1500 }] },
+      { id: 'pl_9', name: '猴面包树', category: '特色植物', latin: '锦葵科 · Adansonia digitata', mode: '露天遮阴盆栽区 / 河沙越冬区', habit: '喜强光高温，冬季落叶休眠期严格断水，越冬 ≥10℃。', substrate: '粗河沙+赤玉土/火山岩+少量泥炭。', fertilizer: '夏秋薄施高钾肥与海藻酸生根剂，冬季停肥。', diseases: ['根腐病'], pests: ['红蜘蛛(叶螨)', '斜纹夜蛾'], treatments: [{ target: '烂根预防', chem: '30%精甲·噁霉灵灌根', dilution: 1000 }, { target: '红蜘蛛', chem: '10%虫螨腈', dilution: 1500 }] },
+      { id: 'pl_10', name: '鱼尾葵', category: '棕榈类', latin: '棕榈科 · Caryota maxima', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 50%-65%，适温 18-30℃，越冬 ≥5℃；喜湿润空气。', substrate: '泥炭+椰糠+河沙，保水透气。', fertilizer: '喜氮钾镁铁，定期补 EDTA螯合铁与硝酸钾。', diseases: ['叶斑病(褐斑/黑斑)', '枯萎病'], pests: ['棕榈象甲', '介壳虫'], treatments: [{ target: '棕榈象甲', chem: '40%辛硫磷 / 25%噻虫嗪灌心', dilution: 1000 }, { target: '叶斑病', chem: '80%代森锰锌', dilution: 800 }] },
+      { id: 'pl_11', name: '三药槟榔', category: '棕榈类', latin: '棕榈科 · Areca triandra', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 60%-70%，适温 20-30℃，越冬 ≥8℃；喜高湿。', substrate: '微酸性泥炭+椰糠+珍珠岩。', fertilizer: '平衡水溶肥 + 硝酸钙 + EDTA螯合铁。', diseases: ['炭疽病', '叶斑病(褐斑/黑斑)'], pests: ['介壳虫', '红蜘蛛(叶螨)'], treatments: [{ target: '介壳虫', chem: '22.4%螺虫乙酯 + 25%噻虫嗪', dilution: 1500 }, { target: '炭疽病', chem: '25%吡唑醚菌酯', dilution: 1500 }] },
+      { id: 'pl_12', name: '冠山槟榔', category: '棕榈类', latin: '棕榈科 · Pinanga coronata', mode: '阴棚2 / 陶粒水培大棚', habit: '遮阴 70%-80% 忌直射光，适温 20-28℃，越冬 ≥10℃。', substrate: '疏松微酸泥炭+树皮，保持基质湿润。', fertilizer: '薄肥勤施，定期补 EDTA螯合铁防新叶失绿。', diseases: ['叶斑病(褐斑/黑斑)', '日灼/低温冷害'], pests: ['红蜘蛛(叶螨)', '介壳虫'], treatments: [{ target: '红蜘蛛', chem: '1.8%阿维菌素 / 10%虫螨腈', dilution: 1500 }, { target: '叶斑病', chem: '10%苯醚甲环唑', dilution: 1500 }] },
+      { id: 'pl_13', name: '假槟榔', category: '棕榈类', latin: '棕榈科 · Archontophoenix alexandrae', mode: '露天遮阴盆栽区', habit: '喜充足光照，适温 20-34℃，越冬 ≥5℃；生长速度快。', substrate: '园土+泥炭+河沙，排水良好。', fertilizer: '花生麸发酵液与高氮钾水溶肥交替施用。', diseases: ['叶斑病(褐斑/黑斑)', '疫病/茎基腐病'], pests: ['棕榈象甲'], treatments: [{ target: '棕榈象甲', chem: '20%呋虫胺 / 25%噻虫嗪灌心', dilution: 1000 }, { target: '叶斑/心腐', chem: '80%代森锰锌 + 20%噻菌铜', dilution: 1000 }] },
+      { id: 'pl_14', name: '大王椰', category: '棕榈类', latin: '棕榈科 · Roystonea regia', mode: '露天遮阴盆栽区', habit: '全日照高温高湿，适温 22-35℃，越冬 ≥5℃；耐风耐湿。', substrate: '深厚肥沃沙壤土或控根大盆。', fertilizer: '生长期大水大肥，平衡型水溶肥 + 硝酸钾。', diseases: ['炭疽病'], pests: ['棕榈象甲', '介壳虫'], treatments: [{ target: '棕榈象甲', chem: '40%辛硫磷 / 20%呋虫胺', dilution: 1000 }, { target: '炭疽病', chem: '50%多菌灵 + 25%吡唑醚菌酯', dilution: 1500 }] },
+      { id: 'pl_15', name: '散尾葵', category: '棕榈类', latin: '棕榈科 · Chrysalidocarpus lutescens', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 50%-65%，适温 20-32℃，越冬 ≥8℃；忌干风焦尖。', substrate: '微酸泥炭+椰糠+珍珠岩，保持空气湿度。', fertilizer: '喜酸性薄肥，重点补 EDTA螯合铁与磷酸二氢钾。', diseases: ['叶斑病(褐斑/黑斑)', '生理性缺铁黄化'], pests: ['红蜘蛛(叶螨)', '介壳虫'], treatments: [{ target: '叶斑/褐斑', chem: '10%苯醚甲环唑 + 80%代森锰锌', dilution: 1500 }, { target: '红蜘蛛/介壳虫', chem: '22.4%螺虫乙酯 + 1.8%阿维菌素', dilution: 1500 }] },
+      { id: 'pl_16', name: '狐尾椰子', category: '棕榈类', latin: '棕榈科 · Wodyetia bifurcata', mode: '露天遮阴盆栽区', habit: '全日照，排水须良好，适温 20-34℃，越冬 ≥5℃。', substrate: '粗河沙+泥炭+园土，防积水。', fertilizer: '平衡水溶肥与硝酸钾，补镁铁防黄叶。', diseases: ['叶斑病(褐斑/黑斑)'], pests: ['棕榈象甲', '红蜘蛛(叶螨)'], treatments: [{ target: '叶斑病', chem: '80%代森锰锌', dilution: 1000 }, { target: '象甲', chem: '25%噻虫嗪', dilution: 1500 }] },
+      { id: 'pl_17', name: '圣诞椰子', category: '棕榈类', latin: '棕榈科 · Adonidia merrillii', mode: '露天遮阴盆栽区', habit: '喜光照与温暖，越冬 ≥8℃，忌冬季积水冷害。', substrate: '透气沙质泥炭基质，冬季控水。', fertilizer: '平衡水溶肥 + 磷酸二氢钾促果色鲜艳。', diseases: ['日灼/低温冷害', '叶斑病(褐斑/黑斑)'], pests: ['介壳虫', '红蜘蛛(叶螨)'], treatments: [{ target: '介壳虫', chem: '22.4%螺虫乙酯 / 10%吡丙醚', dilution: 1500 }, { target: '叶斑病', chem: '25%吡唑醚菌酯', dilution: 2000 }] },
+      { id: 'pl_18', name: '天堂鸟', category: '观叶类', latin: '旅人蕉科 · Strelitzia nicolai', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 40%-60%，适温 18-32℃，越冬 ≥5℃；肉质粗根怕积水。', substrate: '粗椰块+树皮+泥炭+珍珠岩，干透浇透。', fertilizer: '喜钾钙肥，施硝酸钾、硝酸钙及腐熟豆粕液肥。', diseases: ['根腐病', '叶斑病(褐斑/黑斑)'], pests: ['介壳虫', '斜纹夜蛾'], treatments: [{ target: '根腐病', chem: '30%精甲·噁霉灵 + 240g/L噻呋酰胺', dilution: 1000 }, { target: '介壳虫/夜蛾', chem: '22.4%螺虫乙酯 / 5%甲维盐', dilution: 1500 }] },
+      { id: 'pl_19', name: '棕竹', category: '棕榈类', latin: '棕榈科 · Rhapis excelsa', mode: '阴棚盆栽 / 室内耐阴', habit: '极耐阴，遮阴 60%-75%，适温 16-30℃，越冬 ≥3℃。', substrate: '微酸腐叶土+泥炭+河沙，喜湿润忌积水。', fertilizer: '薄肥勤施，平衡水溶肥与 EDTA螯合铁。', diseases: ['叶斑病(褐斑/黑斑)', '炭疽病'], pests: ['介壳虫', '红蜘蛛(叶螨)'], treatments: [{ target: '介壳虫', chem: '22.4%螺虫乙酯', dilution: 1500 }, { target: '叶斑病', chem: '10%苯醚甲环唑', dilution: 1500 }] },
+      { id: 'pl_20', name: '朱蕉', category: '观叶类', latin: '天门冬科 · Cordyline fruticosa', mode: '阴棚盆栽 / 露天遮阴网', habit: '遮阴 40%-55% 利叶色鲜艳，适温 20-32℃，越冬 ≥8℃。', substrate: '泥炭+椰糠+珍珠岩，保持湿润。', fertilizer: '增施磷钾肥（磷酸二氢钾）使彩叶鲜亮，控氮防返绿。', diseases: ['炭疽病', '细菌性叶枯病'], pests: ['红蜘蛛(叶螨)', '蓟马'], treatments: [{ target: '炭疽/叶枯', chem: '25%吡唑醚菌酯 + 20%噻菌铜', dilution: 1500 }, { target: '红蜘蛛/蓟马', chem: '1.8%阿维菌素 / 10%虫螨腈', dilution: 1500 }] }
+    ];
+
+    const AI_PRESET_TEMPLATES = [
+      { id: 'gemini', label: 'Google Gemini', protocol: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models', model: 'gemini-2.5-flash' },
+      { id: 'openai', label: 'OpenAI', protocol: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' },
+      { id: 'deepseek', label: 'DeepSeek', protocol: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat' },
+      { id: 'qwen', label: '通义千问', protocol: 'openai', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-vl-max' },
+      { id: 'siliconflow', label: '硅基流动', protocol: 'openai', endpoint: 'https://api.siliconflow.cn/v1/chat/completions', model: 'Qwen/Qwen2.5-VL-72B-Instruct' },
+      { id: 'glm', label: '智谱 GLM', protocol: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4v-plus' },
+      { id: 'custom', label: '自定义 OpenAI 兼容接口', protocol: 'openai', endpoint: '', model: '' }
+    ];
+
+    const DEFAULT_AI_PROFILES = [
+      { id: 'prof_gemini', alias: 'Gemini 2.5 Flash', provider: 'Google Gemini', protocol: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models', model: 'gemini-2.5-flash', apiKey: '' },
+      { id: 'prof_deepseek', alias: 'DeepSeek-V3', provider: 'DeepSeek', protocol: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat', apiKey: '' },
+      { id: 'prof_qwen', alias: '通义千问 VL', provider: '通义千问', protocol: 'openai', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-vl-max', apiKey: '' }
+    ];
+
+    const DEFAULT_QUICK_PROMPTS = ['看图诊断病虫害', '配药禁忌检查', '叶面肥浓度换算'];
+    const DEFAULT_POT_SPECS = [
+      '150#', '180#', '210#', '240#', '280#', '300#', '350#', '400#', '500#',
+      '1加仑', '2加仑', '3加仑', '5加仑', '7加仑', '10加仑', '控根器', '美植袋'
+    ];
+    const DEFAULT_SUBSTRATE_PRESETS = [
+      '泥炭+珍珠岩+树皮', '红土+河沙+有机肥', '纯河沙假植', '椰糠+蛭石+缓释肥'
+    ];
+
+    function makeSvgDataUrl(title, subtitle, bg, accent) {
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="240" viewBox="0 0 360 240">
+        <rect width="360" height="240" fill="${bg}"/>
+        <circle cx="180" cy="94" r="46" fill="${accent}" opacity="0.15"/>
+        <path d="M180 132 C180 132 142 104 148 70 C154 48 180 56 180 76 C180 56 206 48 212 70 C218 104 180 132 180 132 Z" fill="${accent}" opacity="0.86"/>
+        <text x="180" y="176" font-family="sans-serif" font-size="16" font-weight="bold" fill="#1e293b" text-anchor="middle">${title}</text>
+        <text x="180" y="200" font-family="sans-serif" font-size="12" fill="#64748b" text-anchor="middle">${subtitle}</text>
+      </svg>`;
+      return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    }
+
+    const DEFAULT_RECORDS = [
+      {
+        id: 'rec_1206', type: '打药', area: '阴棚2', plant: '柳叶鸭脚木', datetime: '2026-12-06T09:15',
+        controlType: '治虫', diseases: [], pests: ['蓟马'],
+        bucketSize: 200, bucketCount: 3, totalWater: 600,
+        items: [
+          { name: '22.4%螺虫乙酯', kind: 'pesticide', perBucket: 100, totalAmount: 300, unit: 'ml' },
+          { name: '60g/L乙基多杀菌素', kind: 'pesticide', perBucket: 100, totalAmount: 300, unit: 'ml' }
+        ],
+        notes: '东侧嫩梢蓟马偏重，连打3桶透喷叶背。'
+      },
+      {
+        id: 'rec_1204', type: '换盆', area: '换盆缓苗区', plant: '春羽', datetime: '2026-12-04T14:30',
+        oldPot: '180#', newPot: '240#', substrate: '泥炭+珍珠岩+树皮', repotQty: 36,
+        notes: '轻剪底部缠绕老根，换盆后遮阴70%缓苗。'
+      },
+      {
+        id: 'rec_1201', type: '灌根', area: '河沙越冬区', plant: '春羽', datetime: '2026-12-01T10:00',
+        controlType: '防病', diseases: ['根腐病'], pests: [],
+        bucketSize: 140, bucketCount: 2, totalWater: 280,
+        items: [{ name: '30%精甲·噁霉灵', kind: 'pesticide', perBucket: 140, totalAmount: 280, unit: 'ml' }],
+        notes: '降温前预防性灌根防烂根。'
+      },
+      {
+        id: 'rec_1125', type: '施肥', area: '陶粒水培大棚', plant: '鸭脚木', datetime: '2026-11-25T08:20',
+        bucketSize: 200, bucketCount: 2, totalWater: 400,
+        items: [
+          { name: '平衡型水溶肥(20-20-20)', kind: 'fertilizer', perBucket: 200, totalAmount: 400, unit: 'g' },
+          { name: 'EDTA螯合铁', kind: 'fertilizer', perBucket: 100, totalAmount: 200, unit: 'g' }
+        ],
+        notes: '水培槽补液，促进新叶转绿。'
+      },
+      {
+        id: 'rec_1118', type: '打药', area: '阴棚1', plant: '散尾葵', datetime: '2026-11-18T16:10',
+        controlType: '病虫同防', diseases: ['叶斑病(褐斑/黑斑)'], pests: ['红蜘蛛(叶螨)'],
+        bucketSize: 200, bucketCount: 2, totalWater: 400,
+        items: [
+          { name: '25%吡唑醚菌酯', kind: 'pesticide', perBucket: 135, totalAmount: 270, unit: 'ml' },
+          { name: '1.8%阿维菌素', kind: 'pesticide', perBucket: 135, totalAmount: 270, unit: 'ml' }
+        ],
+        notes: '老叶背面红蜘蛛点发，兼防叶斑。'
+      },
+      {
+        id: 'rec_1110', type: '浇水', area: '露天遮阴盆栽区', plant: '黄花梨', datetime: '2026-11-10T07:45',
+        waterMethod: '人工浇透', duration: '约35分钟', notes: '表土发白微干，上午提前浇透。'
+      }
+    ];
+
+    const DEFAULT_ISSUES = [
+      { id: 'iss_1', area: '阴棚2', plant: '柳叶鸭脚木', datetime: '2026-12-06T10:20', status: '待处理', suspectedDisease: '', suspectedPest: '蓟马', description: '东侧第3排苗床嫩梢卷曲发皱，轻敲可见细小黄褐色虫体。', photos: [makeSvgDataUrl('阴棚2 · 柳叶鸭脚木', '嫩梢卷曲疑似蓟马', '#fef2f2', '#dc2626')] },
+      { id: 'iss_2', area: '河沙越冬区', plant: '春羽', datetime: '2026-12-03T15:10', status: '待处理', suspectedDisease: '叶斑病(褐斑/黑斑)', suspectedPest: '', description: '靠墙通风较差处有5盆老叶边缘出现褐色病斑。', photos: [makeSvgDataUrl('河沙越冬区 · 春羽', '叶片边缘褐斑', '#fffbeb', '#d97706')] },
+      { id: 'iss_3', area: '陶粒水培大棚', plant: '鸭脚木', datetime: '2026-12-01T11:05', status: '待处理', suspectedDisease: '', suspectedPest: '', description: '', photos: [makeSvgDataUrl('陶粒水培大棚 · 鸭脚木', '仅拍照留档，待定性', '#f0fdf4', '#15803d')] }
+    ];
+
+    /*************************************************************************
+     * 2. 全局状态与异步大容量持久化（IndexedDB 优先 + localStorage 自动迁移）
+     *************************************************************************/
+    let appState = {
+      farmName: '广州苗圃',
+      currentTab: 'records',
+      recordFilter: '全部',
+      issueFilter: '全部',
+      plantFilter: '全部',
+      plantSearch: '',
+      aiMode: 'qa',
+      statsUsageExpanded: false,
+      statsUsageFilter: '全部',
+      statsSort: 'time_desc',
+      statsExpandedGroups: {},
+      statsGroupLimits: {},
+      settingsSubTab: 'dict',
+      dictTab: 'pesticides',
+      dictViewMode: 'list',
+      dictSearch: '',
+      categoryLabels: { ...DEFAULT_CATEGORY_LABELS },
+      dictionaries: JSON.parse(JSON.stringify(DEFAULT_DICTIONARIES)),
+      plantsDb: JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
+      records: JSON.parse(JSON.stringify(DEFAULT_RECORDS)),
+      issues: JSON.parse(JSON.stringify(DEFAULT_ISSUES)),
+      quickPrompts: [...DEFAULT_QUICK_PROMPTS],
+      customPotSpecs: [],
+      aiProfiles: JSON.parse(JSON.stringify(DEFAULT_AI_PROFILES)),
+      activeAiProfileId: 'prof_gemini',
+      aiQaHistory: [],
+      aiPlanHistory: []
+    };
+
+    function getPersistPayload() {
+      return {
+        farmName: appState.farmName,
+        categoryLabels: appState.categoryLabels,
+        dictionaries: appState.dictionaries,
+        plantsDb: appState.plantsDb,
+        records: appState.records,
+        issues: appState.issues,
+        quickPrompts: appState.quickPrompts,
+        customPotSpecs: appState.customPotSpecs,
+        aiProfiles: appState.aiProfiles,
+        activeAiProfileId: appState.activeAiProfileId,
+        aiQaHistory: appState.aiQaHistory.slice(0, 30),
+        aiPlanHistory: appState.aiPlanHistory.slice(0, 15)
+      };
+    }
+
+    function applyLoadedPayload(p) {
+      if (!p || typeof p !== 'object') return;
+      if (p.farmName) appState.farmName = p.farmName;
+      if (p.categoryLabels) appState.categoryLabels = { ...DEFAULT_CATEGORY_LABELS, ...p.categoryLabels };
+      if (p.dictionaries) appState.dictionaries = { ...JSON.parse(JSON.stringify(DEFAULT_DICTIONARIES)), ...p.dictionaries };
+      if (Array.isArray(p.plantsDb)) appState.plantsDb = p.plantsDb;
+      if (Array.isArray(p.records)) appState.records = p.records;
+      if (Array.isArray(p.issues)) appState.issues = p.issues;
+      if (Array.isArray(p.quickPrompts)) appState.quickPrompts = p.quickPrompts;
+      if (Array.isArray(p.customPotSpecs)) appState.customPotSpecs = p.customPotSpecs;
+      if (Array.isArray(p.aiProfiles) && p.aiProfiles.length) appState.aiProfiles = p.aiProfiles;
+      if (p.activeAiProfileId) appState.activeAiProfileId = p.activeAiProfileId;
+      if (Array.isArray(p.aiQaHistory)) appState.aiQaHistory = p.aiQaHistory;
+      if (Array.isArray(p.aiPlanHistory)) appState.aiPlanHistory = p.aiPlanHistory;
+    }
+
+    async function loadState() {
+      try {
+        const idbData = await IDBHelper.get(STORAGE_KEY);
+        if (idbData) {
+          applyLoadedPayload(idbData);
+          return;
+        }
+      } catch (e) {}
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          applyLoadedPayload(JSON.parse(raw));
+          saveState();
+          return;
+        }
+      } catch (e) {}
+      saveState();
+    }
+
+    function saveState() {
+      const payload = getPersistPayload();
+      IDBHelper.set(STORAGE_KEY, payload).catch(() => {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); }
+        catch (e) { showToast('存储空间不足，请导出备份', 'error'); }
+      });
+      // 小体积时顺带同步到 localStorage 以便双重兜底，超过 5MB 时静默跳过（IndexedDB 已存）
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(payload)); } catch (e) {}
+    }
+
+    function updateHeaderMeta() {
+      const d = new Date();
+      const weeks = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+      const dateStr = `${d.getMonth() + 1}月${d.getDate()}日 ${weeks[d.getDay()]}`;
+      const el = document.getElementById('header-meta');
+      if (el) el.textContent = `${dateStr} · ${appState.farmName} · 本地安全存储`;
+    }
+
+    function editFarmName() {
+      showDialog({
+        title: '修改苗圃 / 基地名称',
+        html: `<input id="farm-name-inp" type="text" value="${escapeHtml(appState.farmName)}" placeholder="如：广州番禺苗圃" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold" />`,
+        buttons: [
+          {
+            text: '保存',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            onClick: () => {
+              const v = (document.getElementById('farm-name-inp').value || '').trim();
+              if (v) { appState.farmName = v; saveState(); updateHeaderMeta(); showToast('已更新基地名称'); }
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    /*************************************************************************
+     * 3. 规格化库存换算与扣减核心算法 + 安卓返回键管理 + 通用工具
+     *************************************************************************/
+    function toBaseUnit(val, unit) {
+      const n = Number(val) || 0;
+      if (unit === 'L') return { val: n * 1000, base: 'ml' };
+      if (unit === 'kg') return { val: n * 1000, base: 'g' };
+      return { val: n, base: unit };
+    }
+    function getItemBaseSpec(item) { return toBaseUnit(item.specValue, item.specUnit); }
+    function getStockTotalInSpecUnit(item) {
+      return Number(((Number(item.qty) || 0) * (Number(item.specValue) || 1) + (Number(item.remainder) || 0)).toFixed(2));
+    }
+    function formatStockBadge(item) {
+      const rem = Number(item.remainder) || 0;
+      return rem > 0 ? `${item.qty}${item.pkgUnit} + ${rem}${item.specUnit}` : `${item.qty}${item.pkgUnit}`;
+    }
+    function formatStockTotalLabel(item) {
+      return `共 ${getStockTotalInSpecUnit(item).toLocaleString()}${item.specUnit}`;
+    }
+    function calcPkgEquivalent(amount, unit, item) {
+      if (!item || !amount) return '';
+      const aBase = toBaseUnit(amount, unit), sBase = getItemBaseSpec(item);
+      if (aBase.base !== sBase.base || sBase.val <= 0) return '';
+      return `约 ${Number((aBase.val / sBase.val).toFixed(2))} ${item.pkgUnit}`;
+    }
+    function deductFromInventory(invItem, usedAmount, usedUnit) {
+      const uBase = toBaseUnit(usedAmount, usedUnit), sBase = getItemBaseSpec(invItem);
+      if (uBase.base !== sBase.base || sBase.val <= 0) return false;
+      const curTotalBase = (Number(invItem.qty) || 0) * sBase.val + toBaseUnit(invItem.remainder, invItem.specUnit).val;
+      const newTotalBase = Math.max(0, curTotalBase - uBase.val);
+      const newQty = Math.floor(newTotalBase / sBase.val);
+      const remBase = newTotalBase - newQty * sBase.val;
+      invItem.qty = newQty;
+      invItem.remainder = (invItem.specUnit === 'L' || invItem.specUnit === 'kg') ? Number((remBase / 1000).toFixed(3)) : Number(remBase.toFixed(1));
+      return true;
+    }
+    function getLowStockCount() {
+      return [...appState.dictionaries.pesticides, ...appState.dictionaries.fertilizers].filter(x => (Number(x.qty) || 0) <= 2).length;
+    }
+    function calcBucket(volumeL, dilution) {
+      const v = parseFloat(volumeL), d = parseFloat(dilution);
+      return (!v || !d || d <= 0) ? 0 : Number(((v * 1000) / d).toFixed(1));
+    }
+    function escapeHtml(str) {
+      return String(str || '').replace(/[&<>"']/g, s => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+    }
+    function formatTime(iso) { return iso ? iso.replace('T', ' ').slice(0, 16) : ''; }
+    function getNowLocalInput() {
+      const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+      return d.toISOString().slice(0, 16);
+    }
+    function showToast(msg, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const cls = { success: 'bg-slate-900/90 text-white', error: 'bg-rose-600 text-white', info: 'bg-agri-700 text-white' };
+      el.className = `${cls[type] || cls.success} text-xs font-semibold px-4 py-2.5 rounded-full shadow-lg animate-fade-in max-w-[92%] text-center`;
+      el.textContent = msg;
+      container.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 260); }, 2300);
+    }
+
+    // 接管安卓物理返回键 / 边缘滑动返回：优先逐层关闭灯箱、对话框、弹窗、植物库
+    function pushBackGuard() {
+      try { window.history.pushState({ tgLayer: true }, ''); } catch (e) {}
+    }
+    window.addEventListener('popstate', () => {
+      if (!document.getElementById('lightbox-root').classList.contains('hidden')) { closeLightbox(true); return; }
+      if (!document.getElementById('dialog-root').classList.contains('hidden')) { closeDialog(true); return; }
+      if (!document.getElementById('modal-root').classList.contains('hidden')) { closeModal(true); return; }
+      if (!document.getElementById('plant-overlay').classList.contains('hidden')) { closePlantLibrary(true); return; }
+    });
+
+    function showDialog({ title, html, buttons = [] }) {
+      const root = document.getElementById('dialog-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div class="bg-white rounded-2xl w-full max-w-[350px] p-5 shadow-2xl animate-fade-in">
+          <h3 class="text-base font-bold text-slate-900 mb-2">${title}</h3>
+          <div class="text-xs text-slate-600 leading-relaxed mb-4">${html}</div>
+          <div class="flex flex-col gap-2" id="dlg-btns"></div>
+        </div>
+      `;
+      const wrap = document.getElementById('dlg-btns');
+      buttons.forEach(b => {
+        const btn = document.createElement('button');
+        btn.className = b.className || 'w-full py-2.5 rounded-xl text-xs font-bold bg-slate-100 text-slate-700';
+        btn.textContent = b.text;
+        btn.onclick = () => { if (!b.keepOpen) closeDialog(); b.onClick && b.onClick(); };
+        wrap.appendChild(btn);
+      });
+    }
+    function closeDialog() { const r = document.getElementById('dialog-root'); r.classList.add('hidden'); r.innerHTML = ''; }
+    function closeModal() { const r = document.getElementById('modal-root'); r.classList.add('hidden'); r.innerHTML = ''; }
+    function openLightbox(src) {
+      const root = document.getElementById('lightbox-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <button onclick="closeLightbox()" class="absolute top-6 right-4 w-9 h-9 rounded-full bg-white/20 text-white font-bold">✕</button>
+        <img src="${src}" class="max-w-full max-h-[82vh] rounded-xl shadow-2xl object-contain" />
+        <p class="text-white/70 text-xs mt-3">点击空白处关闭预览</p>
+      `;
+      root.onclick = e => { if (e.target === root) closeLightbox(); };
+    }
+    function closeLightbox() { const r = document.getElementById('lightbox-root'); r.classList.add('hidden'); r.innerHTML = ''; }
+    function compressImageFile(file, maxWidth = 960, quality = 0.74) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = e => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            let w = img.width, h = img.height;
+            if (w > maxWidth) { h = Math.round(h * (maxWidth / w)); w = maxWidth; }
+            canvas.width = w; canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL('image/jpeg', quality));
+          };
+          img.onerror = reject; img.src = e.target.result;
+        };
+        reader.onerror = reject; reader.readAsDataURL(file);
+      });
+    }
+
+    function getActiveAiProfile() {
+      return appState.aiProfiles.find(p => p.id === appState.activeAiProfileId) || appState.aiProfiles[0] || null;
+    }
+
+    async function callActiveAi({ prompt, systemPrompt = '', images = [] }) {
+      const prof = getActiveAiProfile();
+      if (!prof || !prof.apiKey || !prof.endpoint) throw new Error('NO_API_KEY');
+      if (prof.protocol === 'gemini') {
+        const base = prof.endpoint.replace(/\/+$/, '');
+        const url = `${base}/${prof.model}:generateContent?key=${encodeURIComponent(prof.apiKey)}`;
+        const parts = [{ text: prompt }];
+        images.forEach(u => { const b64 = u.split(',')[1]; if (b64) parts.push({ inlineData: { mimeType: 'image/jpeg', data: b64 } }); });
+        const body = { contents: [{ role: 'user', parts }] };
+        if (systemPrompt) body.systemInstruction = { parts: [{ text: systemPrompt }] };
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!txt) throw new Error('EMPTY');
+        return { text: txt, source: prof.alias };
+      } else {
+        const messages = [];
+        if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+        if (images.length) {
+          const content = [{ type: 'text', text: prompt }, ...images.map(url => ({ type: 'image_url', image_url: { url } }))];
+          messages.push({ role: 'user', content });
+        } else {
+          messages.push({ role: 'user', content: prompt });
+        }
+        const res = await fetch(prof.endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${prof.apiKey}` },
+          body: JSON.stringify({ model: prof.model, messages })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        const txt = data?.choices?.[0]?.message?.content;
+        if (!txt) throw new Error('EMPTY');
+        return { text: txt, source: prof.alias };
+      }
+    }
+
+    /*************************************************************************
+     * 4. 导航与主渲染调度
+     *************************************************************************/
+    const TYPE_BADGE = {
+      '打药': 'bg-rose-100 text-rose-700 border-rose-200',
+      '施肥': 'bg-emerald-100 text-emerald-800 border-emerald-200',
+      '浇水': 'bg-sky-100 text-sky-700 border-sky-200',
+      '灌根': 'bg-teal-100 text-teal-800 border-teal-200',
+      '换盆': 'bg-amber-100 text-amber-800 border-amber-200'
+    };
+
+    function switchTab(tab) {
+      appState.currentTab = tab;
+      updateNavUI();
+      renderCurrentTab();
+    }
+    function updateNavUI() {
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const active = btn.dataset.tab === appState.currentTab;
+        btn.classList.toggle('text-agri-700', active);
+        btn.classList.toggle('bg-agri-50', active);
+        btn.classList.toggle('text-slate-500', !active);
+      });
+      const pending = appState.issues.filter(i => i.status !== '已处理').length;
+      const badge = document.getElementById('nav-issue-badge');
+      badge.textContent = pending > 9 ? '9+' : pending;
+      badge.classList.toggle('hidden', pending === 0);
+    }
+    function renderCurrentTab() {
+      const main = document.getElementById('main-content');
+      const fab = document.getElementById('fab-container');
+      main.scrollTop = 0; fab.innerHTML = '';
+      if (appState.currentTab === 'records') renderRecordsTab(main, fab);
+      else if (appState.currentTab === 'issues') renderIssuesTab(main, fab);
+      else if (appState.currentTab === 'ai') renderAiTab(main);
+      else if (appState.currentTab === 'stats') renderStatsTab(main);
+      else if (appState.currentTab === 'settings') renderSettingsTab(main);
+    }
+
+    /*************************************************************************
+     * 5. 右上角独立入口：全屏滑入式【植物库】+ 联网自动同步填充
+     *************************************************************************/
+    function openPlantLibrary() {
+      const overlay = document.getElementById('plant-overlay');
+      if (overlay.classList.contains('hidden')) pushBackGuard();
+      renderPlantLibrary();
+    }
+    function closePlantLibrary() {
+      const el = document.getElementById('plant-overlay');
+      el.classList.add('hidden'); el.innerHTML = '';
+    }
+    function renderPlantLibrary() {
+      const overlay = document.getElementById('plant-overlay');
+      overlay.classList.remove('hidden');
+      const cats = ['全部', '观叶类', '棕榈类', '珍贵乔木', '特色植物'];
+      const q = appState.plantSearch.trim().toLowerCase();
+      const list = appState.plantsDb.filter(p =>
+        (appState.plantFilter === '全部' || p.category === appState.plantFilter) &&
+        (!q || `${p.name} ${p.latin} ${(p.diseases||[]).join(' ')} ${(p.pests||[]).join(' ')}`.toLowerCase().includes(q))
+      );
+      overlay.innerHTML = `
+        <div class="flex flex-col h-full animate-slide-right">
+          <div class="bg-gradient-to-r from-agri-800 to-agri-700 text-white px-3.5 safe-top pb-3 flex items-center justify-between shrink-0 shadow-sm">
+            <button onclick="closePlantLibrary()" class="text-xs font-bold bg-white/15 px-3 py-1.5 rounded-xl active:scale-95">‹ 返回</button>
+            <h2 class="text-sm font-bold">🪴 植物库 (${appState.plantsDb.length})</h2>
+            <button onclick="openAddPlantModal()" class="text-xs font-bold bg-white text-agri-800 px-3 py-1.5 rounded-xl shadow-sm active:scale-95">+ 新增植物</button>
+          </div>
+          <div class="p-3.5 flex-1 overflow-y-auto no-scrollbar space-y-3">
+            <input type="text" value="${escapeHtml(appState.plantSearch)}" oninput="appState.plantSearch=this.value; renderPlantLibrary();"
+              placeholder="🔍 搜索植物名称、科属、病虫害..."
+              class="w-full bg-white border border-slate-200 rounded-2xl px-3.5 py-2 text-xs shadow-sm focus:outline-none focus:border-agri-600" />
+            <div class="flex gap-1.5 overflow-x-auto no-scrollbar">
+              ${cats.map(c => `<button onclick="appState.plantFilter='${c}'; renderPlantLibrary();" class="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${appState.plantFilter === c ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${c}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-2.5 pb-6">
+              ${list.map(p => {
+                const recCnt = appState.records.filter(r => r.plant === p.name).length;
+                const issCnt = appState.issues.filter(i => i.plant === p.name && i.status !== '已处理').length;
+                return `
+                  <button onclick="openPlantDetail('${p.id}')" class="text-left bg-white rounded-2xl p-3 border border-slate-200/80 shadow-sm active:scale-[0.98] flex flex-col justify-between">
+                    <div>
+                      <div class="flex items-center justify-between gap-1 mb-1">
+                        <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(p.name)}</span>
+                        ${issCnt > 0 ? `<span class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span>` : ''}
+                      </div>
+                      <span class="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded bg-agri-50 text-agri-800 border border-agri-100 mb-1.5">${escapeHtml(p.category)}</span>
+                      <p class="text-[11px] text-slate-500 line-clamp-2 leading-snug">${escapeHtml(p.habit || p.mode)}</p>
+                    </div>
+                    <div class="mt-2 pt-1.5 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
+                      <span>农事 ${recCnt}</span>
+                      <span class="${issCnt > 0 ? 'text-rose-600 font-bold' : 'text-agri-700'}">${issCnt > 0 ? `待处理 ${issCnt}` : '详情 ›'}</span>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openPlantDetail(id) {
+      const p = appState.plantsDb.find(x => x.id === id);
+      if (!p) return;
+      const relRecs = appState.records.filter(r => r.plant === p.name);
+      const relIss = appState.issues.filter(i => i.plant === p.name);
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[92%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between bg-agri-50/70 rounded-t-3xl shrink-0">
+            <div><h3 class="text-base font-bold text-slate-900">🪴 ${escapeHtml(p.name)}</h3><p class="text-[11px] text-slate-500">${escapeHtml(p.latin || p.category)}</p></div>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-white text-slate-500 font-bold shadow-sm">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-3 text-xs">
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/70 space-y-1">
+              <div class="font-bold text-agri-800">① 基本信息与栽培模式</div>
+              <div><b>分类：</b>${escapeHtml(p.category)} ｜ <b>科属：</b>${escapeHtml(p.latin || '-')}</div>
+              <div><b>栽培模式：</b>${escapeHtml(p.mode || '-')}</div>
+            </div>
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200/70 space-y-1">
+              <div class="font-bold text-agri-800">② 生长习性 · 基质与水分</div>
+              <p class="text-slate-700 leading-relaxed">${escapeHtml(p.habit || '-')}</p>
+              ${p.substrate ? `<p class="text-slate-600"><b>基质水分：</b>${escapeHtml(p.substrate)}</p>` : ''}
+            </div>
+            <div class="bg-emerald-50/60 rounded-2xl p-3 border border-emerald-200/70 space-y-1">
+              <div class="font-bold text-emerald-900">③ 肥料偏好</div>
+              <p class="text-slate-700 leading-relaxed">${escapeHtml(p.fertilizer || '-')}</p>
+            </div>
+            <div class="bg-rose-50/50 rounded-2xl p-3 border border-rose-200/70 space-y-2">
+              <div class="font-bold text-rose-900">④ 主要病虫害与防治用药（200L/140L 参考）</div>
+              <div class="flex flex-wrap gap-1">
+                ${(p.diseases||[]).map(d => `<span class="px-2 py-0.5 rounded bg-orange-100 text-orange-800 text-[10px] font-bold">病·${escapeHtml(d)}</span>`).join('')}
+                ${(p.pests||[]).map(t => `<span class="px-2 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">虫·${escapeHtml(t)}</span>`).join('')}
+              </div>
+              ${(p.treatments||[]).map(tr => `
+                <div class="bg-white rounded-xl p-2.5 border border-rose-100 space-y-1">
+                  <div class="flex justify-between font-bold"><span>${escapeHtml(tr.target)}</span><span class="text-agri-700">${tr.dilution}倍</span></div>
+                  <div class="text-slate-600">${escapeHtml(tr.chem)}</div>
+                  <div class="flex gap-2 text-[10px]">
+                    <span class="bg-agri-50 text-agri-800 px-2 py-0.5 rounded font-bold">200L: ${calcBucket(200, tr.dilution)} ml/g</span>
+                    <span class="bg-amber-50 text-amber-800 px-2 py-0.5 rounded font-bold">140L: ${calcBucket(140, tr.dilution)} ml/g</span>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <div class="bg-white rounded-2xl p-3 border border-slate-200 space-y-1">
+              <div class="font-bold text-slate-800">⑤ 关联动态</div>
+              <div class="text-[11px] text-slate-600">农事记录 (${relRecs.length})：${relRecs.slice(0,3).map(r => `${r.datetime.slice(5,10)} ${r.type}`).join('、') || '暂无'}</div>
+              <div class="text-[11px] text-slate-600">巡查问题 (${relIss.length})：${relIss.slice(0,2).map(i => `${i.datetime.slice(5,10)} ${i.status}`).join('、') || '暂无'}</div>
+            </div>
+          </div>
+          <div class="p-3.5 safe-bottom border-t border-slate-100 bg-white grid grid-cols-2 gap-2 shrink-0">
+            <button onclick="closeModal(); closePlantLibrary(); switchTab('records'); openRecordModal({plant:'${escapeHtml(p.name)}'});" class="py-2.5 rounded-xl bg-agri-700 text-white text-xs font-bold">为它记农事</button>
+            <button onclick="openAddPlantModal('${p.id}')" class="py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">编辑档案</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function openAddPlantModal(editId = null) {
+      const exist = editId ? appState.plantsDb.find(p => p.id === editId) : null;
+      const p = exist ? JSON.parse(JSON.stringify(exist)) : { name: '', category: '观叶类', latin: '', mode: '', habit: '', substrate: '', fertilizer: '', diseases: [], pests: [], treatments: [] };
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[92%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <h3 class="text-base font-bold text-slate-900">${exist ? '编辑植物档案' : '新增植物'}</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-2.5 text-xs">
+            <div class="bg-agri-50 p-3 rounded-2xl border border-agri-200 space-y-2">
+              <label class="block text-[11px] font-bold text-agri-900">输入植物名称，一键联网自动填充</label>
+              <div class="flex gap-2">
+                <input id="pf-name" type="text" value="${escapeHtml(p.name)}" placeholder="如：琴叶榕、龟背竹..." class="flex-1 bg-white border border-agri-300 rounded-xl px-3 py-2 font-bold" />
+                <button id="pf-autofill-btn" type="button" onclick="autoFillPlantOnline()" class="px-3 py-2 rounded-xl bg-agri-700 text-white font-bold shrink-0 active:scale-95">✨ 联网自动同步填充</button>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <select id="pf-cat" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold">${['观叶类','棕榈类','珍贵乔木','特色植物'].map(c => `<option ${p.category===c?'selected':''}>${c}</option>`).join('')}</select>
+              <input id="pf-latin" type="text" value="${escapeHtml(p.latin)}" placeholder="科属/学名" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2" />
+            </div>
+            <input id="pf-mode" type="text" value="${escapeHtml(p.mode)}" placeholder="栽培模式" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            <textarea id="pf-habit" rows="2" placeholder="生长习性" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">${escapeHtml(p.habit)}</textarea>
+            <input id="pf-sub" type="text" value="${escapeHtml(p.substrate||'')}" placeholder="基质与水分" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+            <textarea id="pf-fert" rows="2" placeholder="肥料偏好" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">${escapeHtml(p.fertilizer)}</textarea>
+            <div class="grid grid-cols-2 gap-2">
+              <input id="pf-dis" type="text" value="${escapeHtml((p.diseases||[]).join('、'))}" placeholder="主要病害" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2" />
+              <input id="pf-pest" type="text" value="${escapeHtml((p.pests||[]).join('、'))}" placeholder="主要虫害" class="bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2" />
+            </div>
+            <input id="pf-chem" type="text" value="${escapeHtml(p.treatments?.[0]?.chem || '')}" placeholder="防治用药参考" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+          </div>
+          <div class="p-4 safe-bottom border-t border-slate-100 bg-white shrink-0">
+            <button onclick="savePlantForm('${editId || ''}')" class="w-full py-3 rounded-2xl bg-agri-700 text-white font-bold text-sm shadow-md">保存并同步到植物词典</button>
+          </div>
+        </div>
+      `;
+    }
+
+    async function autoFillPlantOnline() {
+      const name = document.getElementById('pf-name').value.trim();
+      if (!name) { showToast('请先输入植物名称', 'error'); return; }
+      const btn = document.getElementById('pf-autofill-btn');
+      btn.disabled = true; btn.textContent = '同步中...';
+      try {
+        const res = await callActiveAi({ prompt: `为商业苗圃植物「${name}」提供档案，仅返回纯JSON：{"category":"观叶类或棕榈类或珍贵乔木或特色植物","latin":"科属学名","mode":"栽培模式","habit":"生长习性","substrate":"基质与水分","fertilizer":"肥料偏好","diseases":["病害1"],"pests":["虫害1"],"chem":"防治用药"}` });
+        const js = res.text.replace(/```json|```/g, '').trim();
+        const obj = JSON.parse(js.slice(js.indexOf('{'), js.lastIndexOf('}') + 1));
+        fillPlantFields(obj); showToast(`已通过 ${res.source} 联网自动填充`);
+      } catch (e) {
+        fillPlantFields({
+          category: '观叶类', latin: `${name} · 华南苗圃栽培种`, mode: '阴棚盆栽 / 露天遮阴网',
+          habit: '遮阴 50%-65%，适温 18-30℃，越冬 ≥8℃，通风良好。',
+          substrate: '泥炭+椰糠+珍珠岩(5:3:2)，见干见湿防积水。',
+          fertilizer: '平衡型水溶肥 1000 倍薄肥勤施，定期补 EDTA螯合铁。',
+          diseases: ['叶斑病(褐斑/黑斑)', '炭疽病'], pests: ['蓟马', '红蜘蛛(叶螨)'],
+          chem: '25%吡唑醚菌酯(1500倍) / 22.4%螺虫乙酯(2000倍)'
+        });
+        showToast('未配 Key，已使用智能农艺库自动填充', 'info');
+      } finally { btn.disabled = false; btn.textContent = '✨ 联网自动同步填充'; }
+    }
+    function fillPlantFields(o) {
+      if (o.category) document.getElementById('pf-cat').value = o.category;
+      if (o.latin) document.getElementById('pf-latin').value = o.latin;
+      if (o.mode) document.getElementById('pf-mode').value = o.mode;
+      if (o.habit) document.getElementById('pf-habit').value = o.habit;
+      if (o.substrate) document.getElementById('pf-sub').value = o.substrate;
+      if (o.fertilizer) document.getElementById('pf-fert').value = o.fertilizer;
+      if (o.diseases) document.getElementById('pf-dis').value = Array.isArray(o.diseases) ? o.diseases.join('、') : o.diseases;
+      if (o.pests) document.getElementById('pf-pest').value = Array.isArray(o.pests) ? o.pests.join('、') : o.pests;
+      if (o.chem) document.getElementById('pf-chem').value = o.chem;
+    }
+    function savePlantForm(editId) {
+      const name = document.getElementById('pf-name').value.trim();
+      if (!name) { showToast('请填写植物名称', 'error'); return; }
+      const chem = document.getElementById('pf-chem').value.trim();
+      const data = {
+        name, category: document.getElementById('pf-cat').value, latin: document.getElementById('pf-latin').value.trim(),
+        mode: document.getElementById('pf-mode').value.trim(), habit: document.getElementById('pf-habit').value.trim(),
+        substrate: document.getElementById('pf-sub').value.trim(), fertilizer: document.getElementById('pf-fert').value.trim(),
+        diseases: document.getElementById('pf-dis').value.split(/[、,，\s]+/).filter(Boolean),
+        pests: document.getElementById('pf-pest').value.split(/[、,，\s]+/).filter(Boolean),
+        treatments: chem ? [{ target: '常见病虫防治', chem, dilution: 1500 }] : []
+      };
+      if (editId) {
+        const idx = appState.plantsDb.findIndex(x => x.id === editId);
+        if (idx >= 0) appState.plantsDb[idx] = { ...appState.plantsDb[idx], ...data };
+      } else {
+        appState.plantsDb.unshift({ id: 'pl_' + Date.now(), ...data });
+      }
+      if (!appState.dictionaries.plants.includes(name)) appState.dictionaries.plants.unshift(name);
+      saveState(); closeModal(); renderPlantLibrary(); showToast(`已保存「${name}」并同步词典`);
+    }
+
+    /*************************************************************************
+     * 6. 模块一：农事记录（单桶容量 × 桶数 + 双向用量联动 + 换盆快捷规格）
+     *************************************************************************/
+    function renderRecordsTab(container, fab) {
+      const filters = ['全部', '打药', '施肥', '浇水', '灌根', '换盆'];
+      const list = appState.records
+        .filter(r => appState.recordFilter === '全部' || r.type === appState.recordFilter)
+        .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+
+      container.innerHTML = `
+        <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
+          ${filters.map(f => `<button onclick="appState.recordFilter='${f}'; renderCurrentTab();" class="px-3 py-1.5 rounded-full text-xs font-bold shrink-0 ${appState.recordFilter === f ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${f}</button>`).join('')}
+        </div>
+
+        <div class="space-y-3">
+          ${list.length === 0 ? `<div class="bg-white rounded-2xl p-8 text-center border border-dashed border-slate-300 text-slate-400 text-xs">暂无农事记录</div>` : list.map(r => `
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-sm">
+              <div class="flex items-start justify-between gap-2 mb-1">
+                <div class="flex items-center flex-wrap gap-1.5">
+                  <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ${TYPE_BADGE[r.type] || 'bg-slate-100'}">${r.type}</span>
+                  ${r.controlType ? `<span class="px-2 py-0.5 rounded-lg text-[11px] font-semibold bg-slate-100 text-slate-700">${r.controlType}</span>` : ''}
+                  <span class="text-sm font-bold text-slate-900">${escapeHtml(r.area)}</span>
+                  ${r.plant ? `<span class="text-xs font-bold text-agri-800 bg-agri-50 px-2 py-0.5 rounded-md border border-agri-200/70">🪴 ${escapeHtml(r.plant)}</span>` : ''}
+                </div>
+                <button onclick="deleteRecord('${r.id}')" class="text-slate-400 hover:text-rose-500 p-1 shrink-0">✕</button>
+              </div>
+              <div class="text-[11px] text-slate-400 mb-2">🕒 ${formatTime(r.datetime)}</div>
+
+              ${(r.diseases?.length || r.pests?.length) ? `
+                <div class="flex flex-wrap gap-1.5 mb-2">
+                  ${(r.diseases||[]).map(d => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-orange-50 text-orange-700 border border-orange-200">病 · ${escapeHtml(d)}</span>`).join('')}
+                  ${(r.pests||[]).map(p => `<span class="text-[11px] px-2 py-0.5 rounded-md bg-purple-50 text-purple-700 border border-purple-200">虫 · ${escapeHtml(p)}</span>`).join('')}
+                </div>
+              ` : ''}
+
+              ${r.totalWater ? `
+                <div class="inline-flex items-center gap-1.5 bg-sky-50 text-sky-900 border border-sky-200/80 px-2.5 py-1 rounded-xl text-[11px] font-bold mb-2">
+                  💧 ${r.bucketSize}L × ${r.bucketCount}桶 = 共 ${r.totalWater}L
+                </div>
+              ` : ''}
+
+              ${r.items?.length ? `
+                <div class="bg-agri-50/70 rounded-xl p-2.5 space-y-1.5 mb-2 border border-agri-100">
+                  ${r.items.map(it => `
+                    <div class="flex items-center justify-between gap-2 text-xs">
+                      <span class="font-bold text-slate-800 truncate">${escapeHtml(it.name)}</span>
+                      <span class="text-agri-800 font-bold shrink-0">${it.perBucket}${it.unit}/桶 · <span class="text-agri-900">共用 ${it.totalAmount}${it.unit}</span></span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+
+              ${r.type === '浇水' ? `<div class="bg-sky-50/70 rounded-xl p-2.5 text-xs text-sky-900 mb-2 border border-sky-100"><b>${escapeHtml(r.waterMethod || '浇水')}</b>${r.duration ? ` · ${escapeHtml(r.duration)}` : ''}</div>` : ''}
+              ${r.type === '换盆' ? `<div class="bg-amber-50/80 rounded-xl p-2.5 text-xs text-amber-950 space-y-1 mb-2 border border-amber-200/70"><div><b>规格：</b>${escapeHtml(r.oldPot||'-')} → ${escapeHtml(r.newPot||'-')} · <b>${r.repotQty || 0} 株</b></div>${r.substrate ? `<div><b>基质：</b>${escapeHtml(r.substrate)}</div>` : ''}</div>` : ''}
+              ${r.notes ? `<p class="text-xs text-slate-600 leading-relaxed">📝 ${escapeHtml(r.notes)}</p>` : ''}
+            </div>
+          `).join('')}
+        </div>
+      `;
+      fab.innerHTML = `<button onclick="openRecordModal()" class="bg-agri-700 hover:bg-agri-800 text-white font-bold text-sm px-4 py-3 rounded-full shadow-lg shadow-agri-700/30 active:scale-95">+ 记农事</button>`;
+    }
+
+    function deleteRecord(id) {
+      showDialog({
+        title: '删除农事记录', html: '确定要删除这条农事记录吗？',
+        buttons: [
+          { text: '确认删除', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white', onClick: () => { appState.records = appState.records.filter(r => r.id !== id); saveState(); renderCurrentTab(); showToast('已删除'); } },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    let recForm = {};
+    function makeDefaultRecItem(isFert, bucketSize = 200, bucketCount = 1) {
+      const list = isFert ? appState.dictionaries.fertilizers : appState.dictionaries.pesticides;
+      const first = list[0] || { name: '', specUnit: 'ml', refDilution: 1500 };
+      const d = first.refDilution || 1500;
+      const u = (first.specUnit === 'g' || first.specUnit === 'kg') ? 'g' : 'ml';
+      const perB = calcBucket(bucketSize, d);
+      return {
+        name: first.name, kind: isFert ? 'fertilizer' : 'pesticide', perBucket: perB,
+        totalAmount: Number((perB * bucketCount).toFixed(1)), unit: u,
+        rec: { 200: calcBucket(200, d), 140: calcBucket(140, d), 20: calcBucket(20, d), 5: calcBucket(5, d), unit: u, note: `${d}倍` }
+      };
+    }
+
+    function openRecordModal(pre = {}) {
+      const type = pre.type || '打药';
+      recForm = {
+        type, area: pre.area || appState.dictionaries.areas[0] || '阴棚2',
+        plant: pre.plant || appState.dictionaries.plants[0] || '',
+        datetime: getNowLocalInput(),
+        controlType: pre.controlType || '治虫',
+        diseases: pre.diseases ? [...pre.diseases] : [],
+        pests: pre.pests ? [...pre.pests] : [],
+        bucketPreset: '200', bucketSize: 200, bucketCount: 1,
+        items: [makeDefaultRecItem(type === '施肥', 200, 1)],
+        deductStock: true,
+        waterMethod: '人工浇透', duration: '',
+        oldPot: '', newPot: '240#', activePotField: 'newPot',
+        showCustomPotInput: false, manageCustomPots: false, customPotDraft: '',
+        substrate: '泥炭+珍珠岩+树皮', repotQty: 20,
+        notes: pre.notes || ''
+      };
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      renderRecordModal();
+    }
+
+    function syncAllItemsTotal() {
+      const cnt = Number(recForm.bucketCount) || 0;
+      recForm.items.forEach(it => { it.totalAmount = Number(((Number(it.perBucket) || 0) * cnt).toFixed(1)); });
+    }
+    function setBucketSize(val) { recForm.bucketSize = Number(val) || 0; renderRecordModal(); }
+    function setBucketCount(val) {
+      recForm.bucketCount = Math.max(0.5, Number(Number(val).toFixed(1)));
+      syncAllItemsTotal(); renderRecordModal();
+    }
+
+    function renderRecordModal() {
+      const root = document.getElementById('modal-root');
+      root.classList.remove('hidden');
+      const s = recForm;
+      const isChem = s.type === '打药' || s.type === '灌根';
+      const isFert = s.type === '施肥';
+      const isWater = s.type === '浇水';
+      const isRepot = s.type === '换盆';
+      const invList = isFert ? appState.dictionaries.fertilizers : appState.dictionaries.pesticides;
+      const totalWater = Number(((Number(s.bucketSize) || 0) * (Number(s.bucketCount) || 0)).toFixed(1));
+
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[94%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <h2 class="text-base font-bold text-slate-900">记录农事作业</h2>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+
+          <div class="p-4 overflow-y-auto space-y-3.5 text-xs">
+            <div class="grid grid-cols-5 gap-1.5">
+              ${['打药', '施肥', '浇水', '灌根', '换盆'].map(t => `
+                <button type="button" onclick="changeRecType('${t}')"
+                  class="py-2 rounded-xl font-bold border ${s.type === t ? (t === '换盆' ? 'bg-amber-600 text-white border-amber-600' : 'bg-agri-700 text-white border-agri-700') : 'bg-slate-50 text-slate-700 border-slate-200'}">${t}</button>
+              `).join('')}
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-slate-500 mb-1">${escapeHtml(appState.categoryLabels.areas)}</label>
+                <select onchange="recForm.area=this.value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold">
+                  <option value="全部区域" ${s.area === '全部区域' ? 'selected' : ''}>全部区域</option>
+                  ${appState.dictionaries.areas.map(a => `<option value="${escapeHtml(a)}" ${s.area === a ? 'selected' : ''}>${escapeHtml(a)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block font-bold text-slate-500 mb-1">${escapeHtml(appState.categoryLabels.plants)}</label>
+                <select onchange="recForm.plant=this.value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold">
+                  <option value="">全部/通用</option>
+                  ${appState.dictionaries.plants.map(p => `<option value="${escapeHtml(p)}" ${s.plant === p ? 'selected' : ''}>${escapeHtml(p)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+
+            ${isChem ? `
+              <div class="bg-agri-50/70 p-3 rounded-2xl border border-agri-200/70 space-y-2">
+                <div class="grid grid-cols-3 gap-1.5">
+                  ${['防病', '治虫', '病虫同防'].map(ct => `
+                    <button type="button" onclick="recForm.controlType='${ct}'; renderRecordModal();"
+                      class="py-1.5 rounded-lg text-[11px] font-bold border ${s.controlType === ct ? 'bg-agri-700 text-white border-agri-700' : 'bg-white text-slate-600 border-slate-200'}">${ct}</button>
+                  `).join('')}
+                </div>
+                ${(s.controlType === '防病' || s.controlType === '病虫同防') ? `
+                  <select onchange="if(this.value && !recForm.diseases.includes(this.value)){recForm.diseases.push(this.value); renderRecordModal();} this.value='';" class="w-full bg-white border border-orange-200 rounded-xl px-2.5 py-2">
+                    <option value="">+ 选择目标病害 (${appState.dictionaries.diseases.length}种)...</option>
+                    ${appState.dictionaries.diseases.map(d => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join('')}
+                  </select>
+                  <div class="flex flex-wrap gap-1">${s.diseases.map(d => `<span class="px-2 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">${escapeHtml(d)} <button type="button" onclick="recForm.diseases=recForm.diseases.filter(x=>x!=='${escapeHtml(d)}'); renderRecordModal();">×</button></span>`).join('')}</div>
+                ` : ''}
+                ${(s.controlType === '治虫' || s.controlType === '病虫同防') ? `
+                  <select onchange="if(this.value && !recForm.pests.includes(this.value)){recForm.pests.push(this.value); renderRecordModal();} this.value='';" class="w-full bg-white border border-purple-200 rounded-xl px-2.5 py-2">
+                    <option value="">+ 选择目标虫害 (${appState.dictionaries.pests.length}种)...</option>
+                    ${appState.dictionaries.pests.map(p => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('')}
+                  </select>
+                  <div class="flex flex-wrap gap-1">${s.pests.map(p => `<span class="px-2 py-0.5 rounded bg-purple-100 text-purple-800 font-semibold">${escapeHtml(p)} <button type="button" onclick="recForm.pests=recForm.pests.filter(x=>x!=='${escapeHtml(p)}'); renderRecordModal();">×</button></span>`).join('')}</div>
+                ` : ''}
+              </div>
+            ` : ''}
+
+            ${(isChem || isFert) ? `
+              <div class="bg-sky-50/80 p-3 rounded-2xl border border-sky-200 space-y-2.5">
+                <div class="grid grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[10px] font-bold text-sky-900 mb-1">单桶水量规格</label>
+                    <select onchange="onBucketPresetChange(this.value)" class="w-full bg-white border border-sky-200 rounded-xl px-2 py-2 font-bold text-slate-800">
+                      <option value="200" ${s.bucketPreset==='200'?'selected':''}>200L 大桶</option>
+                      <option value="140" ${s.bucketPreset==='140'?'selected':''}>140L 药桶</option>
+                      <option value="20" ${s.bucketPreset==='20'?'selected':''}>20L 背负桶</option>
+                      <option value="15" ${s.bucketPreset==='15'?'selected':''}>15L 喷雾器</option>
+                      <option value="5" ${s.bucketPreset==='5'?'selected':''}>5L 小壶</option>
+                      <option value="custom" ${s.bucketPreset==='custom'?'selected':''}>自定义升数</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="block text-[10px] font-bold text-sky-900 mb-1">桶数（支持小数）</label>
+                    <div class="flex items-center gap-1">
+                      <button type="button" onclick="setBucketCount(recForm.bucketCount - 0.5)" class="w-8 h-8 rounded-xl bg-white border border-sky-200 font-bold text-sky-800 active:scale-95">-</button>
+                      <input type="number" step="0.5" min="0.5" value="${s.bucketCount}" onchange="setBucketCount(this.value)" class="flex-1 min-w-0 h-8 bg-white border border-sky-200 rounded-xl text-center font-bold text-slate-900" />
+                      <button type="button" onclick="setBucketCount(recForm.bucketCount + 0.5)" class="w-8 h-8 rounded-xl bg-white border border-sky-200 font-bold text-sky-800 active:scale-95">+</button>
+                    </div>
+                  </div>
+                </div>
+                ${s.bucketPreset === 'custom' ? `<input type="number" value="${s.bucketSize}" onchange="setBucketSize(this.value)" placeholder="输入自定义单桶升数 (L)" class="w-full bg-white border border-sky-300 rounded-xl px-3 py-1.5 font-bold" />` : ''}
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex gap-1">
+                    ${[1, 2, 3, 5].map(n => `<button type="button" onclick="setBucketCount(${n})" class="px-2.5 py-1 rounded-lg text-[11px] font-bold ${s.bucketCount === n ? 'bg-sky-600 text-white' : 'bg-white text-sky-800 border border-sky-200'}">${n}桶</button>`).join('')}
+                  </div>
+                  <div class="text-xs font-bold text-sky-900">总兑水 = <span class="text-sm text-agri-800">${totalWater} L</span></div>
+                </div>
+              </div>
+
+              <div class="space-y-2.5">
+                <div class="flex items-center justify-between">
+                  <label class="font-bold text-slate-600">${isFert ? '肥料实际用量' : '药剂实际用量'}</label>
+                  <button type="button" onclick="recForm.items.push(makeDefaultRecItem(${isFert}, recForm.bucketSize, recForm.bucketCount)); renderRecordModal();" class="font-bold text-agri-700 bg-agri-50 px-2.5 py-1 rounded-lg border border-agri-200">+ 添加复配</button>
+                </div>
+
+                ${s.items.map((it, idx) => {
+                  const inv = invList.find(x => x.name === it.name);
+                  const pkgEq = calcPkgEquivalent(it.totalAmount, it.unit, inv);
+                  return `
+                    <div class="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2.5">
+                      <div class="flex gap-2">
+                        <select onchange="onSelectRecChem(${idx}, this.value, ${isFert})" class="flex-1 bg-white border border-slate-200 rounded-xl px-2.5 py-2 font-bold text-[11px]">
+                          ${invList.map(c => `<option value="${escapeHtml(c.name)}" ${it.name === c.name ? 'selected' : ''}>${escapeHtml(c.name)} (${c.specValue}${c.specUnit}/${c.pkgUnit} · 剩${formatStockBadge(c)})</option>`).join('')}
+                        </select>
+                        ${s.items.length > 1 ? `<button type="button" onclick="recForm.items.splice(${idx},1); renderRecordModal();" class="text-rose-500 font-bold px-2">删</button>` : ''}
+                      </div>
+
+                      <div class="grid grid-cols-3 gap-1.5">
+                        <div>
+                          <span class="text-[10px] text-slate-500 font-semibold">单桶用量</span>
+                          <input type="number" step="any" value="${it.perBucket}" onchange="onPerBucketInput(${idx}, this.value)" class="w-full mt-0.5 bg-white border border-slate-300 rounded-xl px-2 py-1.5 font-bold" />
+                        </div>
+                        <div>
+                          <span class="text-[10px] text-agri-800 font-bold">总实际用量</span>
+                          <input type="number" step="any" value="${it.totalAmount}" onchange="onTotalAmountInput(${idx}, this.value)" class="w-full mt-0.5 bg-white border-2 border-agri-500 rounded-xl px-2 py-1.5 font-bold text-agri-900" />
+                        </div>
+                        <div>
+                          <span class="text-[10px] text-slate-500 font-semibold">单位</span>
+                          <select onchange="recForm.items[${idx}].unit=this.value; renderRecordModal();" class="w-full mt-0.5 bg-white border border-slate-200 rounded-xl px-2 py-1.5 font-bold">
+                            ${['ml', 'g', 'L', 'kg'].map(u => `<option value="${u}" ${it.unit === u ? 'selected' : ''}>${u}</option>`).join('')}
+                          </select>
+                        </div>
+                      </div>
+                      ${pkgEq ? `<div class="text-[11px] font-bold text-agri-700 bg-agri-50 px-2.5 py-1 rounded-lg inline-block">📦 本次消耗折合：${pkgEq}</div>` : ''}
+
+                      <div class="bg-white rounded-xl p-2 border border-slate-200/80 space-y-1.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[10px] font-bold text-slate-500">点击填入单桶推荐 (${escapeHtml(it.rec?.note || '参考')})</span>
+                          <button type="button" id="rec-btn-${idx}" onclick="updateRecommendedOnline(${idx})" class="text-[10px] font-bold text-agri-700 bg-agri-50 border border-agri-200 px-2 py-0.5 rounded-lg">🔄 联网更新推荐用量</button>
+                        </div>
+                        <div class="grid grid-cols-4 gap-1.5">
+                          ${[200, 140, 20, 5].map(v => `
+                            <button type="button" onclick="applyRecCard(${idx}, ${v})" class="py-1.5 rounded-xl border border-agri-200 bg-agri-50/60 hover:bg-agri-100 active:scale-95 text-center">
+                              <div class="text-[10px] font-bold text-agri-700">${v}L</div>
+                              <div class="text-[11px] font-bold text-slate-900">${it.rec?.[v] ?? '-'}${it.rec?.unit || it.unit}</div>
+                            </button>
+                          `).join('')}
+                        </div>
+                      </div>
+                    </div>
+                  `;
+                }).join('')}
+
+                <label class="flex items-center gap-2 bg-agri-50/70 px-3 py-2 rounded-xl border border-agri-200/70 cursor-pointer">
+                  <input type="checkbox" ${s.deductStock ? 'checked' : ''} onchange="recForm.deductStock=this.checked" class="w-4 h-4 accent-agri-700" />
+                  <span class="font-semibold text-agri-900">保存时自动精准扣减库存（自动拆分为整件+零头）</span>
+                </label>
+              </div>
+            ` : ''}
+
+            ${isWater ? `
+              <div class="space-y-2">
+                <div class="grid grid-cols-3 gap-1.5">
+                  ${['喷淋', '滴灌', '人工浇透'].map(m => `<button type="button" onclick="recForm.waterMethod='${m}'; renderRecordModal();" class="py-2 rounded-xl font-bold border ${s.waterMethod === m ? 'bg-sky-600 text-white border-sky-600' : 'bg-slate-50 text-slate-600 border-slate-200'}">${m}</button>`).join('')}
+                </div>
+                <input type="text" value="${escapeHtml(s.duration)}" oninput="recForm.duration=this.value" placeholder="大概时长或水量，如：喷淋20分钟" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" />
+              </div>
+            ` : ''}
+
+            ${isRepot ? `
+              <div class="bg-amber-50/75 p-3 rounded-2xl border border-amber-200 space-y-2.5">
+                <div>
+                  <span class="block text-[10px] font-bold text-amber-900 mb-1">盆型规格（点击输入框后，点下方快捷项填入）</span>
+                  <div class="flex items-center gap-1.5">
+                    <div class="flex-1">
+                      <input type="text" value="${escapeHtml(s.oldPot)}"
+                        onfocus="recForm.activePotField='oldPot'; renderRecordModal();"
+                        oninput="recForm.oldPot=this.value"
+                        placeholder="原盆规格(选填)"
+                        class="w-full bg-white rounded-xl px-2.5 py-2 text-xs font-bold ${s.activePotField === 'oldPot' ? 'border-2 border-amber-600 ring-2 ring-amber-200/70' : 'border border-amber-200 text-slate-700'}" />
+                    </div>
+                    <span class="text-amber-700 font-bold text-sm shrink-0">→</span>
+                    <div class="flex-1">
+                      <input type="text" value="${escapeHtml(s.newPot)}"
+                        onfocus="recForm.activePotField='newPot'; renderRecordModal();"
+                        oninput="recForm.newPot=this.value"
+                        placeholder="新盆/目标规格"
+                        class="w-full bg-white rounded-xl px-2.5 py-2 text-xs font-bold ${s.activePotField === 'newPot' ? 'border-2 border-amber-600 ring-2 ring-amber-200/70' : 'border border-amber-200 text-slate-700'}" />
+                    </div>
+                  </div>
+                </div>
+
+                <div class="bg-white/90 rounded-xl p-2.5 border border-amber-200/80 space-y-2">
+                  <div class="flex items-center justify-between">
+                    <span class="text-[10px] font-bold text-slate-500">常见规格快捷选择（填入：${s.activePotField === 'oldPot' ? '原盆规格' : '新盆规格'}）</span>
+                    ${appState.customPotSpecs.length ? `
+                      <button type="button" onclick="recForm.manageCustomPots=!recForm.manageCustomPots; renderRecordModal();"
+                        class="text-[10px] font-bold px-2 py-0.5 rounded-lg ${s.manageCustomPots ? 'bg-rose-100 text-rose-700' : 'bg-slate-100 text-slate-600'}">
+                        ${s.manageCustomPots ? '完成管理' : '管理自定义'}
+                      </button>
+                    ` : ''}
+                  </div>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${DEFAULT_POT_SPECS.map(sp => {
+                      const active = s[s.activePotField] === sp;
+                      return `<button type="button" onclick="selectPotSpec('${escapeHtml(sp)}')"
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold border active:scale-95 ${active ? 'bg-amber-600 text-white border-amber-600' : 'bg-slate-50 text-slate-700 border-slate-200'}">${escapeHtml(sp)}</button>`;
+                    }).join('')}
+                    ${appState.customPotSpecs.map(sp => {
+                      const active = s[s.activePotField] === sp;
+                      return s.manageCustomPots ? `
+                        <button type="button" onclick="removeCustomPotSpec('${escapeHtml(sp)}')"
+                          class="px-2.5 py-1 rounded-lg text-[11px] font-bold border bg-rose-50 text-rose-700 border-rose-300 active:scale-95">${escapeHtml(sp)} ✕</button>
+                      ` : `
+                        <button type="button" onclick="selectPotSpec('${escapeHtml(sp)}')"
+                          class="px-2.5 py-1 rounded-lg text-[11px] font-bold border active:scale-95 ${active ? 'bg-agri-700 text-white border-agri-700' : 'bg-agri-50 text-agri-800 border-agri-200'}">${escapeHtml(sp)}</button>
+                      `;
+                    }).join('')}
+                    <button type="button" onclick="recForm.showCustomPotInput=!recForm.showCustomPotInput; renderRecordModal();"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-dashed border-amber-500 text-amber-800 bg-amber-50/70 active:scale-95">+ 自定义规格</button>
+                  </div>
+
+                  ${s.showCustomPotInput ? `
+                    <div class="pt-2 border-t border-amber-100 space-y-1.5 animate-fade-in">
+                      <input type="text" value="${escapeHtml(s.customPotDraft)}" oninput="recForm.customPotDraft=this.value" placeholder="输入任意规格，如：600#大盆、45cm红陶盆" class="w-full bg-slate-50 border border-amber-300 rounded-xl px-2.5 py-1.5 text-xs font-semibold" />
+                      <div class="grid grid-cols-2 gap-1.5">
+                        <button type="button" onclick="applyCustomPotSpec(true)" class="py-1.5 rounded-xl bg-amber-600 text-white text-[11px] font-bold active:scale-95">填入并存为常用</button>
+                        <button type="button" onclick="applyCustomPotSpec(false)" class="py-1.5 rounded-xl bg-slate-100 text-slate-700 text-[11px] font-bold active:scale-95">仅本次填入</button>
+                      </div>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="space-y-1.5">
+                  <label class="text-[10px] font-bold text-amber-900">基质配比</label>
+                  <input type="text" value="${escapeHtml(s.substrate)}" oninput="recForm.substrate=this.value" placeholder="输入或点选下方常用基质配方" class="w-full bg-white border border-amber-200 rounded-xl px-2.5 py-1.5 text-xs" />
+                  <div class="flex flex-wrap gap-1">
+                    ${DEFAULT_SUBSTRATE_PRESETS.map(sub => `
+                      <button type="button" onclick="recForm.substrate='${escapeHtml(sub)}'; renderRecordModal();"
+                        class="px-2 py-0.5 rounded-md text-[10px] font-semibold border ${s.substrate === sub ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-600 border-amber-200/80'}">${escapeHtml(sub)}</button>
+                    `).join('')}
+                  </div>
+                </div>
+
+                <div class="flex items-center justify-between gap-3 bg-white rounded-xl px-3 py-2 border border-amber-200/80">
+                  <span class="text-xs font-bold text-amber-950">换盆数量（盆/株）</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="recForm.repotQty=Math.max(1,(Number(recForm.repotQty)||1)-1); renderRecordModal();" class="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 font-bold text-amber-900">-</button>
+                    <input type="number" min="1" value="${s.repotQty}" oninput="recForm.repotQty=Number(this.value)" class="w-16 text-center bg-slate-50 border border-amber-200 rounded-lg py-1 font-bold text-slate-900" />
+                    <button type="button" onclick="recForm.repotQty=(Number(recForm.repotQty)||0)+1; renderRecordModal();" class="w-7 h-7 rounded-lg bg-amber-50 border border-amber-200 font-bold text-amber-900">+</button>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            <div>
+              <label class="block font-bold text-slate-500 mb-1">备注（选填）</label>
+              <textarea rows="2" oninput="recForm.notes=this.value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">${escapeHtml(s.notes)}</textarea>
+            </div>
+          </div>
+
+          <div class="p-4 safe-bottom border-t border-slate-100 bg-white shrink-0">
+            <button onclick="saveRecordForm()" class="w-full bg-agri-700 text-white font-bold py-3 rounded-2xl text-sm shadow-md active:scale-[0.98]">保存农事记录</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function changeRecType(t) {
+      recForm.type = t;
+      if (t === '施肥') recForm.items = [makeDefaultRecItem(true, recForm.bucketSize, recForm.bucketCount)];
+      else if (t === '打药' || t === '灌根') recForm.items = [makeDefaultRecItem(false, recForm.bucketSize, recForm.bucketCount)];
+      renderRecordModal();
+    }
+    function selectPotSpec(spec) { recForm[recForm.activePotField || 'newPot'] = spec; renderRecordModal(); }
+    function applyCustomPotSpec(saveToCommon) {
+      const val = (recForm.customPotDraft || '').trim();
+      if (!val) { showToast('请先输入自定义规格', 'error'); return; }
+      recForm[recForm.activePotField || 'newPot'] = val;
+      if (saveToCommon && !DEFAULT_POT_SPECS.includes(val) && !appState.customPotSpecs.includes(val)) {
+        appState.customPotSpecs.push(val); saveState(); showToast(`已填入「${val}」并存为常用规格`);
+      } else { showToast(`已填入「${val}」`); }
+      recForm.customPotDraft = ''; recForm.showCustomPotInput = false; renderRecordModal();
+    }
+    function removeCustomPotSpec(spec) {
+      appState.customPotSpecs = appState.customPotSpecs.filter(x => x !== spec);
+      if (appState.customPotSpecs.length === 0) recForm.manageCustomPots = false;
+      saveState(); renderRecordModal(); showToast(`已移除自定义规格「${spec}」`);
+    }
+    function onBucketPresetChange(val) { recForm.bucketPreset = val; if (val !== 'custom') recForm.bucketSize = Number(val); renderRecordModal(); }
+    function onSelectRecChem(idx, name, isFert) {
+      const list = isFert ? appState.dictionaries.fertilizers : appState.dictionaries.pesticides;
+      const found = list.find(x => x.name === name);
+      const d = found?.refDilution || 1500;
+      const u = (found?.specUnit === 'g' || found?.specUnit === 'kg') ? 'g' : 'ml';
+      const perB = calcBucket(recForm.bucketSize, d);
+      recForm.items[idx] = {
+        name, kind: isFert ? 'fertilizer' : 'pesticide', perBucket: perB,
+        totalAmount: Number((perB * recForm.bucketCount).toFixed(1)), unit: u,
+        rec: { 200: calcBucket(200, d), 140: calcBucket(140, d), 20: calcBucket(20, d), 5: calcBucket(5, d), unit: u, note: `${d}倍` }
+      };
+      renderRecordModal();
+    }
+    function onPerBucketInput(idx, val) {
+      const n = Number(val) || 0;
+      recForm.items[idx].perBucket = n;
+      recForm.items[idx].totalAmount = Number((n * (Number(recForm.bucketCount) || 0)).toFixed(1));
+      renderRecordModal();
+    }
+    function onTotalAmountInput(idx, val) {
+      const n = Number(val) || 0, cnt = Number(recForm.bucketCount) || 1;
+      recForm.items[idx].totalAmount = n;
+      recForm.items[idx].perBucket = Number((n / cnt).toFixed(1));
+      renderRecordModal();
+    }
+    function applyRecCard(idx, vol) {
+      recForm.bucketPreset = String(vol); recForm.bucketSize = vol;
+      const it = recForm.items[idx];
+      if (it?.rec) {
+        it.perBucket = it.rec[vol]; it.unit = it.rec.unit || it.unit;
+        it.totalAmount = Number((it.perBucket * recForm.bucketCount).toFixed(1));
+      }
+      renderRecordModal(); showToast(`已切换单桶 ${vol}L 并填入单桶用量 ${it.perBucket}${it.unit}`);
+    }
+    async function updateRecommendedOnline(idx) {
+      const it = recForm.items[idx], btn = document.getElementById(`rec-btn-${idx}`);
+      if (btn) { btn.disabled = true; btn.textContent = '更新中...'; }
+      try {
+        const res = await callActiveAi({ prompt: `针对「${recForm.plant||'苗圃植物'}」使用「${it.name}」，返回纯JSON：{"dilution":1500,"unit":"ml或g","v200":133.3,"v140":93.3,"v20":13.3,"v5":3.3}` });
+        const js = res.text.replace(/```json|```/g, '').trim();
+        const o = JSON.parse(js.slice(js.indexOf('{'), js.lastIndexOf('}') + 1));
+        it.rec = { 200: o.v200, 140: o.v140, 20: o.v20, 5: o.v5, unit: o.unit || it.unit, note: `联网 ${o.dilution}倍` };
+        showToast('已联网更新推荐用量');
+      } catch (e) {
+        const all = [...appState.dictionaries.pesticides, ...appState.dictionaries.fertilizers];
+        const f = all.find(x => x.name === it.name), d = f?.refDilution || 1500;
+        const u = (f?.specUnit === 'g' || f?.specUnit === 'kg') ? 'g' : 'ml';
+        it.rec = { 200: calcBucket(200, d), 140: calcBucket(140, d), 20: calcBucket(20, d), 5: calcBucket(5, d), unit: u, note: `专家库 ${d}倍` };
+        showToast('未配 Key，已按内置专家库刷新', 'info');
+      } finally { renderRecordModal(); }
+    }
+
+    function saveRecordForm() {
+      const s = recForm;
+      const obj = { id: 'rec_' + Date.now(), type: s.type, area: s.area, plant: s.plant, datetime: s.datetime || getNowLocalInput(), notes: (s.notes || '').trim() };
+      if (s.type === '打药' || s.type === '灌根' || s.type === '施肥') {
+        if (s.type !== '施肥') { obj.controlType = s.controlType; obj.diseases = s.diseases || []; obj.pests = s.pests || []; }
+        obj.bucketSize = Number(s.bucketSize) || 0;
+        obj.bucketCount = Number(s.bucketCount) || 1;
+        obj.totalWater = Number((obj.bucketSize * obj.bucketCount).toFixed(1));
+        obj.items = (s.items || []).filter(i => i.name && Number(i.totalAmount) > 0).map(i => ({
+          name: i.name, kind: s.type === '施肥' ? 'fertilizer' : 'pesticide',
+          perBucket: Number(i.perBucket) || 0, totalAmount: Number(i.totalAmount) || 0, unit: i.unit
+        }));
+        if (s.deductStock && obj.items.length) {
+          const invList = s.type === '施肥' ? appState.dictionaries.fertilizers : appState.dictionaries.pesticides;
+          obj.items.forEach(used => {
+            const inv = invList.find(x => x.name === used.name);
+            if (inv) deductFromInventory(inv, used.totalAmount, used.unit);
+          });
+        }
+      } else if (s.type === '浇水') {
+        obj.waterMethod = s.waterMethod; obj.duration = s.duration;
+      } else if (s.type === '换盆') {
+        obj.oldPot = s.oldPot; obj.newPot = s.newPot; obj.substrate = s.substrate; obj.repotQty = Number(s.repotQty) || 0;
+      }
+      appState.records.unshift(obj);
+      saveState(); closeModal(); renderCurrentTab();
+      showToast(`已保存「${s.type}」${s.deductStock && obj.items?.length ? '并精准扣减库存' : ''}`);
+    }
+
+    /*************************************************************************
+     * 7. 模块二：巡查问题（疑似病虫害默认空白 + 描述非必填 + 相册多图）
+     *************************************************************************/
+    function renderIssuesTab(container, fab) {
+      const list = appState.issues
+        .filter(i => appState.issueFilter === '全部' || i.status === appState.issueFilter)
+        .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+
+      container.innerHTML = `
+        <div class="flex gap-1.5 mb-2.5">
+          ${['全部', '待处理', '已处理'].map(st => `<button onclick="appState.issueFilter='${st}'; renderCurrentTab();" class="px-3 py-1.5 rounded-full text-xs font-bold ${appState.issueFilter === st ? 'bg-agri-700 text-white' : 'bg-white text-slate-600 border border-slate-200'}">${st}</button>`).join('')}
+        </div>
+        <div class="space-y-3">
+          ${list.length === 0 ? `<div class="bg-white rounded-2xl p-8 text-center border border-dashed border-slate-300 text-slate-400 text-xs">暂无巡查问题</div>` : list.map(iss => `
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-sm space-y-2">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center flex-wrap gap-1.5">
+                  <span class="text-sm font-bold text-slate-900">${escapeHtml(iss.area)}</span>
+                  ${iss.plant ? `<span class="text-xs font-bold text-agri-800 bg-agri-50 px-2 py-0.5 rounded-md">🪴 ${escapeHtml(iss.plant)}</span>` : ''}
+                </div>
+                <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full border shrink-0 ${iss.status === '已处理' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-rose-50 text-rose-700 border-rose-200'}">${iss.status}</span>
+              </div>
+              <div class="text-[11px] text-slate-400">🕒 ${formatTime(iss.datetime)}</div>
+              ${(iss.suspectedDisease || iss.suspectedPest) ? `
+                <div class="flex flex-wrap gap-1.5">
+                  ${iss.suspectedDisease ? `<span class="text-[11px] px-2 py-0.5 rounded bg-orange-50 text-orange-700 border border-orange-200">疑似病害 · ${escapeHtml(iss.suspectedDisease)}</span>` : ''}
+                  ${iss.suspectedPest ? `<span class="text-[11px] px-2 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200">疑似虫害 · ${escapeHtml(iss.suspectedPest)}</span>` : ''}
+                </div>
+              ` : ''}
+              ${iss.description ? `<p class="text-xs text-slate-700 leading-relaxed">${escapeHtml(iss.description)}</p>` : `<p class="text-[11px] text-slate-400 italic">仅拍照记录，无文字描述</p>`}
+              ${iss.photos?.length ? `<div class="grid grid-cols-3 gap-2">${iss.photos.map(src => `<img src="${src}" onclick="openLightbox('${src}')" class="w-full h-20 object-cover rounded-xl border border-slate-200 cursor-pointer" />`).join('')}</div>` : ''}
+              <div class="flex items-center justify-between pt-2 border-t border-slate-100 gap-2">
+                <button onclick="toggleIssueStatus('${iss.id}')" class="text-xs font-semibold px-3 py-1.5 rounded-xl bg-slate-100 text-slate-700">${iss.status === '已处理' ? '标为待处理' : '标为已处理 ✓'}</button>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="jumpToSprayFromIssue('${iss.id}')" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-agri-700 text-white">转去打药/处理</button>
+                  <button onclick="deleteIssue('${iss.id}')" class="p-1.5 text-slate-400 hover:text-rose-500">✕</button>
+                </div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+      fab.innerHTML = `<button onclick="openIssueModal()" class="bg-rose-600 text-white font-bold text-sm px-4 py-3 rounded-full shadow-lg shadow-rose-600/30 active:scale-95">+ 记录问题</button>`;
+    }
+
+    function toggleIssueStatus(id) {
+      const iss = appState.issues.find(i => i.id === id);
+      if (!iss) return;
+      iss.status = iss.status === '已处理' ? '待处理' : '已处理';
+      saveState(); updateNavUI(); renderCurrentTab();
+    }
+    function deleteIssue(id) {
+      showDialog({
+        title: '删除巡查问题', html: '确定要删除这条巡查问题记录吗？',
+        buttons: [
+          { text: '确认删除', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white', onClick: () => { appState.issues = appState.issues.filter(i => i.id !== id); saveState(); updateNavUI(); renderCurrentTab(); showToast('已删除'); } },
+          { text: '取消' }
+        ]
+      });
+    }
+    function jumpToSprayFromIssue(id) {
+      const iss = appState.issues.find(i => i.id === id);
+      if (!iss) return;
+      switchTab('records');
+      openRecordModal({
+        type: '打药', area: iss.area, plant: iss.plant,
+        controlType: (iss.suspectedDisease && iss.suspectedPest) ? '病虫同防' : iss.suspectedDisease ? '防病' : '治虫',
+        diseases: iss.suspectedDisease ? [iss.suspectedDisease] : [],
+        pests: iss.suspectedPest ? [iss.suspectedPest] : [],
+        notes: `处理巡查问题：${iss.description || '现场照片'}`
+      });
+    }
+
+    let issueForm = {};
+    function openIssueModal() {
+      issueForm = { area: appState.dictionaries.areas[0] || '阴棚2', plant: '', suspectedDisease: '', suspectedPest: '', description: '', photos: [] };
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      renderIssueModal();
+    }
+    function renderIssueModal() {
+      const root = document.getElementById('modal-root');
+      root.classList.remove('hidden');
+      const s = issueForm;
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <h2 class="text-base font-bold text-slate-900">记录巡查问题</h2>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-3 text-xs">
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-slate-500 mb-1">${escapeHtml(appState.categoryLabels.areas)}</label>
+                <select onchange="issueForm.area=this.value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold">
+                  ${appState.dictionaries.areas.map(a => `<option value="${escapeHtml(a)}" ${s.area===a?'selected':''}>${escapeHtml(a)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block font-bold text-slate-500 mb-1">${escapeHtml(appState.categoryLabels.plants)}</label>
+                <select onchange="issueForm.plant=this.value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold">
+                  <option value="">不确定可不选/留空</option>
+                  ${appState.dictionaries.plants.map(p => `<option value="${escapeHtml(p)}" ${s.plant===p?'selected':''}>${escapeHtml(p)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label class="block font-bold text-orange-700 mb-1">疑似病害（可选）</label>
+                <select onchange="issueForm.suspectedDisease=this.value" class="w-full bg-orange-50/50 border border-orange-200 rounded-xl px-2 py-2">
+                  <option value="" ${!s.suspectedDisease?'selected':''}>不确定可不选/留空</option>
+                  ${appState.dictionaries.diseases.map(d => `<option value="${escapeHtml(d)}" ${s.suspectedDisease===d?'selected':''}>${escapeHtml(d)}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block font-bold text-purple-700 mb-1">疑似虫害（可选）</label>
+                <select onchange="issueForm.suspectedPest=this.value" class="w-full bg-purple-50/50 border border-purple-200 rounded-xl px-2 py-2">
+                  <option value="" ${!s.suspectedPest?'selected':''}>不确定可不选/留空</option>
+                  ${appState.dictionaries.pests.map(p => `<option value="${escapeHtml(p)}" ${s.suspectedPest===p?'selected':''}>${escapeHtml(p)}</option>`).join('')}
+                </select>
+              </div>
+            </div>
+            <div>
+              <label class="block font-bold text-slate-500 mb-1.5">现场照片（支持相册多选，自动压缩存入本地库）</label>
+              <div class="grid grid-cols-4 gap-2">
+                ${s.photos.map((src, idx) => `
+                  <div class="relative h-16 rounded-xl overflow-hidden border border-slate-200">
+                    <img src="${src}" onclick="openLightbox('${src}')" class="w-full h-full object-cover" />
+                    <button type="button" onclick="issueForm.photos.splice(${idx},1); renderIssueModal();" class="absolute top-0.5 right-0.5 w-5 h-5 rounded-full bg-black/65 text-white text-[10px]">✕</button>
+                  </div>
+                `).join('')}
+                <label class="h-16 rounded-xl border-2 border-dashed border-agri-300 bg-agri-50/60 flex flex-col items-center justify-center text-agri-700 cursor-pointer">
+                  <span class="text-base">📷</span><span class="text-[10px] font-bold">选图/拍照</span>
+                  <input type="file" accept="image/*" multiple class="hidden" onchange="uploadIssuePhotos(this.files)" />
+                </label>
+              </div>
+            </div>
+            <div>
+              <label class="block font-bold text-slate-500 mb-1">问题描述 <span class="font-normal text-agri-700">（选填，可直接保存）</span></label>
+              <textarea rows="2" oninput="issueForm.description=this.value" placeholder="可不填直接保存..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2">${escapeHtml(s.description)}</textarea>
+            </div>
+          </div>
+          <div class="p-4 safe-bottom border-t border-slate-100 bg-white shrink-0">
+            <button onclick="saveIssueForm()" class="w-full bg-rose-600 text-white font-bold py-3 rounded-2xl text-sm shadow-md">保存巡查问题</button>
+          </div>
+        </div>
+      `;
+    }
+    async function uploadIssuePhotos(files) {
+      if (!files?.length) return;
+      for (const f of Array.from(files)) { try { issueForm.photos.push(await compressImageFile(f)); } catch (e) {} }
+      renderIssueModal();
+    }
+    function saveIssueForm() {
+      appState.issues.unshift({ id: 'iss_' + Date.now(), ...issueForm, description: (issueForm.description || '').trim(), status: '待处理', datetime: getNowLocalInput() });
+      saveState(); closeModal(); updateNavUI(); renderCurrentTab(); showToast('已保存巡查问题');
+    }
+
+    /*************************************************************************
+     * 8. 模块三：AI 参谋（顶部一键秒切模型 + 拍图问答与工作分析分离）
+     *************************************************************************/
+    let aiBusy = false, aiQaPhotos = [], aiQaInput = '';
+
+    function renderAiTab(container) {
+      const activeProf = getActiveAiProfile();
+      const hasKey = !!(activeProf && activeProf.apiKey);
+
+      container.innerHTML = `
+        <button onclick="openAiQuickSwitchSheet()" class="w-full bg-white rounded-2xl px-3.5 py-2.5 border border-slate-200 shadow-sm mb-3 flex items-center justify-between active:scale-[0.99] transition-all">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="w-2.5 h-2.5 rounded-full ${hasKey ? 'bg-emerald-500' : 'bg-amber-400'} shrink-0"></span>
+            <div class="text-left min-w-0">
+              <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(activeProf ? activeProf.alias : '未选择模型')} <span class="font-normal text-slate-400">· ${hasKey ? '已就绪' : '模拟模式'}</span></div>
+              <div class="text-[10px] text-slate-400 truncate">${escapeHtml(activeProf ? activeProf.model : '点击切换或新增模型')}</div>
+            </div>
+          </div>
+          <span class="text-xs font-bold text-agri-700 bg-agri-50 px-2.5 py-1 rounded-xl shrink-0">一键切换 ▾</span>
+        </button>
+
+        <div class="grid grid-cols-2 gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-sm mb-3">
+          <button onclick="appState.aiMode='qa'; renderCurrentTab();" class="py-2 rounded-xl text-xs font-bold ${appState.aiMode === 'qa' ? 'bg-agri-700 text-white shadow-sm' : 'text-slate-600'}">💬 拍图问答</button>
+          <button onclick="appState.aiMode='plan'; renderCurrentTab();" class="py-2 rounded-xl text-xs font-bold ${appState.aiMode === 'plan' ? 'bg-agri-700 text-white shadow-sm' : 'text-slate-600'}">🚀 下一步工作分析</button>
+        </div>
+        <div id="ai-body"></div>
+      `;
+      const body = document.getElementById('ai-body');
+      if (appState.aiMode === 'qa') renderAiQaMode(body);
+      else renderAiPlanMode(body);
+    }
+
+    function openAiQuickSwitchSheet() {
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[75%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <h3 class="text-sm font-bold text-slate-900">⚡ 一键切换 AI 模型配置</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-2">
+            ${appState.aiProfiles.map(p => {
+              const active = p.id === appState.activeAiProfileId;
+              return `
+                <button onclick="appState.activeAiProfileId='${p.id}'; saveState(); closeModal(); renderCurrentTab(); showToast('已切换至 ${escapeHtml(p.alias)}');"
+                  class="w-full text-left p-3 rounded-2xl border flex items-center justify-between ${active ? 'bg-agri-50 border-agri-600' : 'bg-slate-50 border-slate-200'}">
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-slate-900">${escapeHtml(p.alias)} <span class="text-[10px] font-normal text-slate-500">(${escapeHtml(p.provider)})</span></div>
+                    <div class="text-[10px] text-slate-500 truncate">${escapeHtml(p.model)} · ${p.apiKey ? '已配 Key' : '未填 Key'}</div>
+                  </div>
+                  <span class="text-xs font-bold ${active ? 'text-agri-700' : 'text-slate-400'} shrink-0">${active ? '✓ 当前启用' : '点击启用'}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+          <div class="p-3.5 safe-bottom border-t border-slate-100">
+            <button onclick="closeModal(); appState.settingsSubTab='ai'; switchTab('settings');" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold">前往管理页新增 / 编辑模型配置</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAiQaMode(body) {
+      body.innerHTML = `
+        <div class="flex flex-wrap items-center gap-1.5 mb-3">
+          ${appState.quickPrompts.map((q, idx) => `
+            <div class="inline-flex items-center gap-1 bg-white border border-slate-200 rounded-full pl-3 pr-2 py-1 shadow-xs">
+              <button onclick="aiQaInput='${escapeHtml(q)}'; renderCurrentTab();" class="text-[11px] font-semibold text-slate-700">${escapeHtml(q)}</button>
+              <button onclick="appState.quickPrompts.splice(${idx},1); saveState(); renderCurrentTab();" class="text-slate-400 hover:text-rose-500 text-xs font-bold leading-none px-0.5">×</button>
+            </div>
+          `).join('')}
+          <button onclick="openAddQuickPrompt()" class="inline-flex items-center gap-1 border border-dashed border-agri-500 text-agri-700 bg-agri-50/70 rounded-full px-3 py-1 text-[11px] font-bold active:scale-95">+ 自定义</button>
+        </div>
+
+        <div class="bg-white rounded-2xl p-3 border border-slate-200 shadow-sm mb-3 space-y-2.5">
+          ${aiQaPhotos.length ? `<div class="flex gap-2">${aiQaPhotos.map((src, idx) => `<div class="relative w-16 h-16 rounded-xl overflow-hidden border"><img src="${src}" onclick="openLightbox('${src}')" class="w-full h-full object-cover" /><button onclick="aiQaPhotos.splice(${idx},1); renderCurrentTab();" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white text-[10px]">✕</button></div>`).join('')}</div>` : ''}
+          <textarea rows="2" oninput="aiQaInput=this.value" placeholder="输入问题或选图提问（仅直接作答，不附带下一步工作计划）..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-agri-600">${escapeHtml(aiQaInput)}</textarea>
+          <div class="flex items-center gap-2">
+            <label class="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold cursor-pointer shrink-0">📷 选图 (${aiQaPhotos.length}/3)<input type="file" accept="image/*" multiple class="hidden" onchange="uploadAiQaPhotos(this.files)" /></label>
+            <button onclick="sendAiQa()" ${aiBusy ? 'disabled' : ''} class="flex-1 py-2 rounded-xl bg-agri-700 text-white text-xs font-bold disabled:opacity-50">${aiBusy ? 'AI 解答中...' : '发送提问'}</button>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          ${appState.aiQaHistory.length === 0 ? `<div class="bg-white rounded-2xl p-6 text-center border border-dashed border-slate-300 text-xs text-slate-400">拍图问答仅针对当前问题与照片直接解答</div>` : appState.aiQaHistory.map(m => `
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-sm space-y-2">
+              <div class="flex justify-between text-[10px] text-slate-400"><span class="font-bold text-agri-700">${escapeHtml(m.source)}</span><span>${m.time}</span></div>
+              <div class="bg-slate-50 rounded-xl p-2.5 text-xs font-semibold text-slate-800">
+                问：${escapeHtml(m.question || '看图诊断')}
+                ${m.photos?.length ? `<div class="flex gap-1.5 mt-1.5">${m.photos.map(p => `<img src="${p}" onclick="openLightbox('${p}')" class="w-12 h-12 rounded-lg object-cover border" />`).join('')}</div>` : ''}
+              </div>
+              <div class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(m.answer)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    function openAddQuickPrompt() {
+      showDialog({
+        title: '新增快捷提问',
+        html: `<input id="new-qp-inp" type="text" placeholder="如：红蜘蛛复配方案" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-semibold" />`,
+        buttons: [
+          { text: '添加', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white', onClick: () => { const v = document.getElementById('new-qp-inp').value.trim(); if (v) { appState.quickPrompts.push(v); saveState(); renderCurrentTab(); } } },
+          { text: '取消' }
+        ]
+      });
+    }
+    async function uploadAiQaPhotos(files) {
+      if (!files?.length) return;
+      for (const f of Array.from(files)) { if (aiQaPhotos.length >= 3) break; try { aiQaPhotos.push(await compressImageFile(f, 800, 0.7)); } catch (e) {} }
+      renderCurrentTab();
+    }
+    async function sendAiQa() {
+      if (aiBusy) return;
+      if (!aiQaInput.trim() && !aiQaPhotos.length) { showToast('请输入问题或选图', 'error'); return; }
+      aiBusy = true; renderCurrentTab();
+      const q = aiQaInput.trim(), imgs = [...aiQaPhotos];
+      let answer = '', source = '';
+      try {
+        const res = await callActiveAi({ prompt: q || '请识别图片中的病虫害并给出防治建议。', systemPrompt: '你是专业苗圃植保专家。请直接精准回答当前问题，绝对不要附带“下一步工作计划分析”。若推荐用药，请附带200L与140L药桶换算用量。', images: imgs });
+        answer = res.text; source = res.source;
+      } catch (e) {
+        source = '本地模拟问答 (未填 Key)';
+        answer = `针对「${q || '看图诊断'}」的直接解答：\n• 请重点检查叶背是否有红蜘蛛/蓟马，或基质过湿引起的根系异常。\n• 常用安全轮换（200L / 140L 用量参考）：\n  - 22.4%螺虫乙酯(2000倍)：200L 需 100ml，140L 需 70ml\n  - 25%吡唑醚菌酯(1500倍)：200L 需 133.3ml，140L 需 93.3ml`;
+      }
+      appState.aiQaHistory.unshift({ id: 'qa_' + Date.now(), time: formatTime(getNowLocalInput()), question: q, photos: imgs, answer, source });
+      aiQaInput = ''; aiQaPhotos = []; aiBusy = false; saveState(); renderCurrentTab();
+    }
+
+    function renderAiPlanMode(body) {
+      const cutoff = new Date(Date.now() - 7 * 86400000).toISOString();
+      const rec7 = appState.records.filter(r => (r.datetime || '') >= cutoff).length;
+      const pendingIss = appState.issues.filter(i => i.status !== '已处理').length;
+      const lowStock = getLowStockCount();
+
+      body.innerHTML = `
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm mb-3 space-y-3">
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-slate-50 rounded-xl p-2"><div class="text-[10px] text-slate-500">近7天农事</div><div class="text-base font-bold">${rec7}条</div></div>
+            <div class="bg-rose-50 rounded-xl p-2"><div class="text-[10px] text-rose-600">待处理问题</div><div class="text-base font-bold text-rose-700">${pendingIss}项</div></div>
+            <div class="bg-amber-50 rounded-xl p-2"><div class="text-[10px] text-amber-700">低库存预警</div><div class="text-base font-bold text-amber-700">${lowStock}种</div></div>
+          </div>
+          <button onclick="runNextWorkAnalysis()" ${aiBusy ? 'disabled' : ''} class="w-full py-3 rounded-xl bg-gradient-to-r from-agri-700 to-emerald-600 text-white font-bold text-xs shadow-md disabled:opacity-50">
+            ${aiBusy ? '正在联网分析...' : '✨ 联网分析生成下一步农事建议'}
+          </button>
+        </div>
+        <div class="space-y-3">
+          ${appState.aiPlanHistory.length === 0 ? `<div class="bg-white rounded-2xl p-6 text-center border border-dashed border-slate-300 text-xs text-slate-400">点击上方按钮生成结构化下一步工作安排</div>` : appState.aiPlanHistory.map(p => `
+            <div class="bg-white rounded-2xl p-3.5 border border-slate-200/80 shadow-sm space-y-2">
+              <div class="flex justify-between text-[10px] text-slate-400 border-b border-slate-100 pb-1.5"><span class="font-bold text-agri-700">${escapeHtml(p.source)}</span><span>${p.time}</span></div>
+              <div class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(p.content)}</div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    async function runNextWorkAnalysis() {
+      if (aiBusy) return;
+      aiBusy = true; renderCurrentTab();
+      const pending = appState.issues.filter(i => i.status !== '已处理');
+      const recent = appState.records.slice(0, 6);
+      let content = '', source = '';
+      try {
+        const res = await callActiveAi({ prompt: `结合待处理问题（${pending.map(i=>`${i.area} ${i.plant||''} ${i.suspectedDisease||i.suspectedPest||'未定性'}`).join('；')}）与近期农事（${recent.map(r=>`${r.datetime.slice(5,10)} ${r.area} ${r.type}`).join('；')}），给出下一步优先级农事与200L/140L轮换用药建议。` });
+        content = res.text; source = res.source;
+      } catch (e) {
+        source = '本地智能分析 (未填 Key)';
+        content = `【1. 优先处置待处理问题】\n${pending.length ? pending.map((x,i) => `${i+1}. ${x.area} ${x.plant||''}：${x.suspectedDisease || x.suspectedPest || x.description || '请复查现场照片'}`).join('\n') : '当前无待处理问题。'}\n\n【2. 200L / 140L 轮换用药建议】\n• 近期已使用 22.4%螺虫乙酯与乙基多杀菌素，下次防蓟马建议轮换 10%虫螨腈(1500倍)：200L需 133.3ml，140L需 93.3ml。\n• 河沙越冬区春羽叶斑建议喷施 10%苯醚甲环唑(1500倍)：200L需 133.3g，140L需 93.3g。`;
+      }
+      appState.aiPlanHistory.unshift({ id: 'pl_' + Date.now(), time: formatTime(getNowLocalInput()), source, content });
+      aiBusy = false; saveState(); renderCurrentTab();
+    }
+
+    /*************************************************************************
+     * 9. 模块四：统计视图（实际药肥用量排行默认折叠 + 分页手风琴）
+     *************************************************************************/
+    function renderStatsTab(container) {
+      const now = Date.now(), recs = appState.records;
+      const spray30 = recs.filter(r => (r.type === '打药' || r.type === '灌根') && new Date(r.datetime).getTime() >= now - 30 * 86400000).length;
+      const pendingIss = appState.issues.filter(i => i.status !== '已处理').length;
+      const lowStock = getLowStockCount();
+
+      const usageMap = {};
+      recs.forEach(r => (r.items || []).forEach(it => {
+        const key = `${it.name}__${it.unit}`;
+        const kind = it.kind || (r.type === '施肥' ? 'fertilizer' : 'pesticide');
+        if (!usageMap[key]) usageMap[key] = { name: it.name, unit: it.unit, kind, total: 0 };
+        usageMap[key].total = Number((usageMap[key].total + (Number(it.totalAmount) || 0)).toFixed(2));
+      }));
+      const allUsage = Object.values(usageMap).sort((a, b) => b.total - a.total);
+      const pestCount = allUsage.filter(u => u.kind === 'pesticide').length;
+      const fertCount = allUsage.filter(u => u.kind === 'fertilizer').length;
+      const filteredUsage = allUsage.filter(u => appState.statsUsageFilter === '全部' || (appState.statsUsageFilter === '农药' ? u.kind === 'pesticide' : u.kind === 'fertilizer'));
+      const maxU = filteredUsage[0]?.total || 1;
+
+      const groups = [];
+      if (appState.statsSort === 'type_group') {
+        ['打药', '施肥', '浇水', '灌根', '换盆'].forEach(op => {
+          const items = recs.filter(r => r.type === op).sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+          if (items.length) groups.push({ key: 'op_' + op, title: `${op}作业`, items });
+        });
+      } else {
+        const sorted = [...recs].sort((a, b) => appState.statsSort === 'time_desc' ? (b.datetime || '').localeCompare(a.datetime || '') : (a.datetime || '').localeCompare(b.datetime || ''));
+        const mMap = {};
+        sorted.forEach(r => { const m = (r.datetime || '未知').slice(0, 7); if (!mMap[m]) mMap[m] = []; mMap[m].push(r); });
+        Object.keys(mMap).forEach(m => groups.push({ key: 'm_' + m, title: m.includes('-') ? `${m.slice(0,4)}年${Number(m.slice(5,7))}月` : m, items: mMap[m] }));
+      }
+      if (groups.length && Object.keys(appState.statsExpandedGroups).length === 0) appState.statsExpandedGroups[groups[0].key] = true;
+
+      container.innerHTML = `
+        <div class="grid grid-cols-4 gap-2 mb-3 text-center">
+          <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-sm"><div class="text-[10px] text-slate-500">总农事</div><div class="text-lg font-bold text-slate-900">${recs.length}</div></div>
+          <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-sm"><div class="text-[10px] text-slate-500">近30天打药</div><div class="text-lg font-bold text-rose-600">${spray30}</div></div>
+          <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-sm"><div class="text-[10px] text-slate-500">待处理问题</div><div class="text-lg font-bold text-agri-700">${pendingIss}</div></div>
+          <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-sm"><div class="text-[10px] text-slate-500">低库存预警</div><div class="text-lg font-bold text-amber-600">${lowStock}</div></div>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 shadow-sm mb-3 overflow-hidden">
+          <button onclick="appState.statsUsageExpanded=!appState.statsUsageExpanded; renderCurrentTab();" class="w-full px-4 py-3.5 flex items-center justify-between text-left active:bg-slate-50">
+            <div>
+              <div class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                <span>📊 实际药肥用量排行</span>
+                <span class="text-[10px] font-bold bg-agri-50 text-agri-800 border border-agri-200 px-2 py-0.5 rounded-full">农药 ${pestCount}种 · 肥料 ${fertCount}种</span>
+              </div>
+              <div class="text-[10px] text-slate-400 mt-0.5">${appState.statsUsageExpanded ? '点击收起排行列表' : '点击展开查看各药剂实际累计消耗'}</div>
+            </div>
+            <span class="text-xs font-bold text-slate-400">${appState.statsUsageExpanded ? '▲' : '▼'}</span>
+          </button>
+
+          ${appState.statsUsageExpanded ? `
+            <div class="px-4 pb-4 pt-1 border-t border-slate-100 space-y-2.5 animate-fade-in">
+              <div class="flex gap-1.5">
+                ${['全部', '农药', '肥料'].map(f => `<button onclick="appState.statsUsageFilter='${f}'; renderCurrentTab();" class="px-3 py-1 rounded-full text-[11px] font-bold ${appState.statsUsageFilter === f ? 'bg-agri-700 text-white' : 'bg-slate-100 text-slate-600'}">${f}</button>`).join('')}
+              </div>
+              ${filteredUsage.length === 0 ? `<p class="text-xs text-slate-400">暂无消耗记录</p>` : filteredUsage.map(u => {
+                const invList = u.kind === 'fertilizer' ? appState.dictionaries.fertilizers : appState.dictionaries.pesticides;
+                const inv = invList.find(x => x.name === u.name);
+                const pkgEq = calcPkgEquivalent(u.total, u.unit, inv);
+                const pct = Math.max(8, Math.round((u.total / maxU) * 100));
+                return `
+                  <div>
+                    <div class="flex justify-between items-baseline text-xs mb-1 gap-2">
+                      <span class="font-bold text-slate-800 truncate">${escapeHtml(u.name)}</span>
+                      <span class="font-bold text-agri-800 shrink-0">共消耗 ${u.total.toLocaleString()} ${escapeHtml(u.unit)}${pkgEq ? ` · <span class="text-[11px] font-semibold text-slate-500">${pkgEq}</span>` : ''}</span>
+                    </div>
+                    <div class="w-full h-2 bg-slate-100 rounded-full overflow-hidden"><div class="h-full bg-agri-600 rounded-full" style="width:${pct}%"></div></div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="bg-white rounded-2xl p-2.5 border border-slate-200 shadow-sm mb-2.5 grid grid-cols-3 gap-1.5">
+          ${[['time_desc', '按时间(最新)'], ['time_asc', '按时间(最早)'], ['type_group', '按操作归类']].map(([k, l]) => `
+            <button onclick="appState.statsSort='${k}'; appState.statsExpandedGroups={}; renderCurrentTab();" class="py-1.5 rounded-xl text-[11px] font-bold border ${appState.statsSort === k ? 'bg-slate-800 text-white border-slate-800' : 'bg-slate-50 text-slate-600 border-slate-200'}">${l}</button>
+          `).join('')}
+        </div>
+
+        <div class="space-y-2.5">
+          ${groups.map(g => {
+            const isOpen = !!appState.statsExpandedGroups[g.key];
+            const limit = appState.statsGroupLimits[g.key] || 10;
+            const visible = g.items.slice(0, limit);
+            return `
+              <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <button onclick="appState.statsExpandedGroups['${g.key}']=!appState.statsExpandedGroups['${g.key}']; renderCurrentTab();" class="w-full px-3.5 py-3 flex items-center justify-between bg-slate-50/80">
+                  <span class="text-xs font-bold text-slate-900">${g.title} · <span class="text-agri-700">${g.items.length}条</span></span>
+                  <span class="text-xs text-slate-400 font-bold">${isOpen ? '▲' : '▼'}</span>
+                </button>
+                ${isOpen ? `
+                  <div class="divide-y divide-slate-100">
+                    ${visible.map(r => `
+                      <div class="px-3.5 py-2.5 text-xs space-y-1">
+                        <div class="flex items-center gap-1.5">
+                          <span class="text-[11px] font-mono text-slate-400">${(r.datetime||'').slice(5,10)}</span>
+                          <span class="px-1.5 py-0.5 rounded text-[10px] font-bold border ${TYPE_BADGE[r.type]}">${r.type}</span>
+                          <span class="font-bold text-slate-800 truncate">${escapeHtml(r.area)}${r.plant ? ' · ' + escapeHtml(r.plant) : ''}</span>
+                        </div>
+                        ${r.items?.length ? `<div class="text-[11px] text-agri-800 font-semibold">实耗：${r.items.map(i => `${escapeHtml(i.name)} ${i.totalAmount}${escapeHtml(i.unit)}`).join('、')}</div>` : ''}
+                      </div>
+                    `).join('')}
+                    ${g.items.length > limit ? `<button onclick="appState.statsGroupLimits['${g.key}']=${limit + 10}; renderCurrentTab();" class="w-full py-2.5 text-xs font-bold text-agri-700 bg-agri-50/50">查看更多 (剩余 ${g.items.length - limit} 条)</button>` : ''}
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    /*************************************************************************
+     * 10. 模块五：管理与备份（词典防误删 + 规格库存 + AI多配置 + 安卓强化备份）
+     *************************************************************************/
+    function renderSettingsTab(container) {
+      container.innerHTML = `
+        <div class="grid grid-cols-3 gap-1 bg-white p-1 rounded-2xl border border-slate-200 shadow-sm mb-3">
+          <button onclick="appState.settingsSubTab='dict'; renderCurrentTab();" class="py-2 rounded-xl text-xs font-bold ${appState.settingsSubTab === 'dict' ? 'bg-agri-700 text-white shadow-sm' : 'text-slate-600'}">📦 词典与库存</button>
+          <button onclick="appState.settingsSubTab='ai'; renderCurrentTab();" class="py-2 rounded-xl text-xs font-bold ${appState.settingsSubTab === 'ai' ? 'bg-agri-700 text-white shadow-sm' : 'text-slate-600'}">🤖 AI模型</button>
+          <button onclick="appState.settingsSubTab='backup'; renderCurrentTab();" class="py-2 rounded-xl text-xs font-bold ${appState.settingsSubTab === 'backup' ? 'bg-agri-700 text-white shadow-sm' : 'text-slate-600'}">💾 备份恢复</button>
+        </div>
+        <div id="settings-body"></div>
+      `;
+      const body = document.getElementById('settings-body');
+      if (appState.settingsSubTab === 'dict') renderDictManager(body);
+      else if (appState.settingsSubTab === 'ai') renderAiProfilesManager(body);
+      else renderBackupPanel(body);
+    }
+
+    function renderDictManager(body) {
+      const keys = ['pesticides', 'fertilizers', 'diseases', 'pests', 'areas', 'plants'];
+      const tab = appState.dictTab;
+      const isInv = tab === 'pesticides' || tab === 'fertilizers';
+      const q = appState.dictSearch.trim().toLowerCase();
+      const filtered = (appState.dictionaries[tab] || []).filter(item => {
+        const name = isInv ? item.name : item;
+        return !q || name.toLowerCase().includes(q);
+      });
+
+      body.innerHTML = `
+        <div class="flex items-center gap-2 mb-2.5">
+          <input type="text" value="${escapeHtml(appState.dictSearch)}" oninput="appState.dictSearch=this.value; renderCurrentTab();" placeholder="🔍 搜索当前分类..." class="flex-1 bg-white border border-slate-200 rounded-2xl px-3.5 py-2 text-xs shadow-sm focus:outline-none focus:border-agri-600" />
+          <button onclick="appState.dictViewMode = appState.dictViewMode === 'list' ? 'tag' : 'list'; renderCurrentTab();" class="px-3 py-2 rounded-2xl bg-white border border-slate-200 text-xs font-bold text-slate-700 shadow-sm shrink-0">
+            ${appState.dictViewMode === 'list' ? '🏷️ 标签' : '☰ 列表'}
+          </button>
+        </div>
+
+        <div class="bg-amber-50 border border-amber-200 rounded-2xl px-3 py-2 mb-2.5 text-[11px] text-amber-900 flex items-center justify-between gap-2">
+          <span>💡 长按下方分类标签可重命名分类；点击词条安全编辑/删除</span>
+          <button onclick="openRenameCategoryDialog('${tab}')" class="shrink-0 text-agri-800 font-bold underline">✏️ 改名</button>
+        </div>
+
+        <div class="flex gap-1.5 overflow-x-auto no-scrollbar pb-2.5">
+          ${keys.map(k => `
+            <button data-cat-key="${k}" onclick="appState.dictTab='${k}'; renderCurrentTab();" class="cat-tab-btn px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 ${tab === k ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">
+              ${escapeHtml(appState.categoryLabels[k])} (${(appState.dictionaries[k]||[]).length})
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-3">
+          <div class="flex justify-between items-center">
+            <span class="text-xs font-bold text-slate-800">${escapeHtml(appState.categoryLabels[tab])}</span>
+            <button onclick="openAddDictItemModal('${tab}')" class="px-3 py-1.5 rounded-xl bg-agri-700 text-white text-xs font-bold">+ 新增条目</button>
+          </div>
+
+          ${appState.dictViewMode === 'tag' ? `
+            <div class="flex flex-wrap gap-2">
+              ${filtered.map(item => isInv ? `
+                <button onclick="openEditInvModal('${tab}','${escapeHtml(item.id)}')" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold active:scale-95 transition-transform ${(Number(item.qty)||0) <= 2 ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-slate-50 border-slate-200 text-slate-800'}">
+                  <span>${escapeHtml(item.name)}</span>
+                  <span class="text-[10px] text-slate-500">${item.specValue}${item.specUnit}/${item.pkgUnit}</span>
+                  <span class="text-[11px] font-bold ${(Number(item.qty)||0) <= 2 ? 'text-rose-600' : 'text-agri-700'}">${formatStockBadge(item)}</span>
+                </button>
+              ` : `
+                <button onclick="openEditSimpleDictModal('${tab}','${escapeHtml(item)}')" class="inline-flex items-center px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-agri-50 border border-slate-200 text-xs font-semibold text-slate-800 active:scale-95 transition-transform">
+                  <span>${escapeHtml(item)}</span>
+                </button>
+              `).join('')}
+            </div>
+          ` : `
+            <div class="divide-y divide-slate-100">
+              ${filtered.map(item => isInv ? `
+                <div class="py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="font-bold text-slate-900">${escapeHtml(item.name)}</span>
+                      <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-semibold">${item.specValue}${item.specUnit}/${item.pkgUnit}</span>
+                    </div>
+                    <div class="mt-0.5 flex items-center gap-2">
+                      <span class="font-bold ${(Number(item.qty)||0) <= 2 ? 'text-rose-600' : 'text-agri-700'}">${formatStockBadge(item)}</span>
+                      <span class="text-[10px] text-slate-400">${formatStockTotalLabel(item)}</span>
+                    </div>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0">
+                    <button onclick="stepInvQty('${tab}','${item.id}', -1)" class="px-2 py-1 rounded-lg bg-slate-100 font-bold text-slate-700 active:scale-95">-1${item.pkgUnit}</button>
+                    <button onclick="stepInvQty('${tab}','${item.id}', 1)" class="px-2 py-1 rounded-lg bg-agri-50 font-bold text-agri-800 active:scale-95">+1${item.pkgUnit}</button>
+                    <button onclick="openEditInvModal('${tab}','${item.id}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-600 font-semibold">编辑</button>
+                  </div>
+                </div>
+              ` : `
+                <div class="py-2.5 flex items-center justify-between text-xs">
+                  <span class="font-semibold text-slate-800">${escapeHtml(item)}</span>
+                  <button onclick="openEditSimpleDictModal('${tab}','${escapeHtml(item)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-semibold active:scale-95">编辑</button>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      `;
+
+      body.querySelectorAll('.cat-tab-btn').forEach(btn => {
+        const key = btn.dataset.catKey;
+        let timer = null, triggered = false;
+        const start = () => {
+          triggered = false;
+          timer = setTimeout(() => {
+            triggered = true;
+            btn.classList.add('long-press-active');
+            setTimeout(() => btn.classList.remove('long-press-active'), 220);
+            openRenameCategoryDialog(key);
+          }, 500);
+        };
+        const cancel = () => { if (timer) { clearTimeout(timer); timer = null; } };
+        btn.addEventListener('touchstart', start, { passive: true });
+        btn.addEventListener('touchend', cancel);
+        btn.addEventListener('touchmove', cancel);
+        btn.addEventListener('mousedown', start);
+        btn.addEventListener('mouseup', cancel);
+        btn.addEventListener('mouseleave', cancel);
+        btn.addEventListener('dblclick', e => { e.preventDefault(); openRenameCategoryDialog(key); });
+        btn.addEventListener('click', e => {
+          if (triggered) { e.stopImmediatePropagation(); e.preventDefault(); triggered = false; }
+        }, true);
+      });
+    }
+
+    function openRenameCategoryDialog(key) {
+      const curName = appState.categoryLabels[key] || key;
+      showDialog({
+        title: '重命名分类名称',
+        html: `<div class="space-y-2 text-left"><label class="text-[11px] font-bold text-slate-500">当前分类：${escapeHtml(curName)}</label><input id="rename-cat-inp" type="text" value="${escapeHtml(curName)}" class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900" /></div>`,
+        buttons: [
+          { text: '保存名称', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white', onClick: () => { const val = (document.getElementById('rename-cat-inp').value || '').trim(); if (!val) return; appState.categoryLabels[key] = val; saveState(); renderCurrentTab(); showToast(`分类已重命名为「${val}」`); } },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function stepInvQty(tab, id, delta) {
+      const item = (appState.dictionaries[tab] || []).find(x => x.id === id);
+      if (!item) return;
+      item.qty = Math.max(0, (Number(item.qty) || 0) + delta);
+      saveState(); renderCurrentTab(); showToast(`${item.name} 当前库存：${formatStockBadge(item)}`);
+    }
+
+    function openAddDictItemModal(tab) {
+      if (tab === 'pesticides' || tab === 'fertilizers') { openEditInvModal(tab, null); return; }
+      showDialog({
+        title: `新增「${escapeHtml(appState.categoryLabels[tab])}」条目`,
+        html: `<input id="add-simple-inp" type="text" placeholder="输入新条目名称..." class="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900" />`,
+        buttons: [
+          { text: '确认添加', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white', onClick: () => {
+            const val = (document.getElementById('add-simple-inp').value || '').trim();
+            if (!val) { showToast('名称不能为空', 'error'); return; }
+            if (appState.dictionaries[tab].includes(val)) { showToast('该条目已存在', 'error'); return; }
+            appState.dictionaries[tab].unshift(val); saveState(); renderCurrentTab(); showToast(`已新增「${val}」`);
+          }},
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function openEditInvModal(tab, id) {
+      const list = appState.dictionaries[tab] || [];
+      const exist = id ? list.find(x => x.id === id) : null;
+      const isFert = tab === 'fertilizers';
+      const item = exist || { name: '', specValue: isFert ? 1000 : 500, specUnit: isFert ? 'g' : 'ml', qty: 10, pkgUnit: isFert ? '袋' : '瓶', remainder: 0, refDilution: 1500 };
+
+      showDialog({
+        title: `${exist ? '编辑' : '新增'}${escapeHtml(appState.categoryLabels[tab])}`,
+        html: `
+          <div class="space-y-2.5 text-left">
+            <div><label class="text-[10px] font-bold text-slate-500">药肥名称 *</label><input id="inv-name" type="text" value="${escapeHtml(item.name)}" placeholder="如：22.4%螺虫乙酯" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900" /></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-[10px] font-bold text-slate-500">单件规格</label><input id="inv-spec-val" type="number" step="any" min="0.1" value="${item.specValue}" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold" /></div>
+              <div><label class="text-[10px] font-bold text-slate-500">规格单位</label><select id="inv-spec-unit" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold">${['ml', 'g', 'L', 'kg'].map(u => `<option value="${u}" ${item.specUnit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-[10px] font-bold text-slate-500">整件库存数量</label><input id="inv-qty" type="number" min="0" value="${item.qty}" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold" /></div>
+              <div><label class="text-[10px] font-bold text-slate-500">包装单位</label><select id="inv-pkg-unit" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold">${['瓶', '袋', '桶', '盒', '罐'].map(u => `<option value="${u}" ${item.pkgUnit === u ? 'selected' : ''}>${u}</option>`).join('')}</select></div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="text-[10px] font-bold text-slate-500">开封零头余量 (${escapeHtml(item.specUnit)})</label><input id="inv-rem" type="number" step="any" min="0" value="${item.remainder || 0}" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold" /></div>
+              <div><label class="text-[10px] font-bold text-slate-500">参考稀释倍数</label><input id="inv-dil" type="number" min="1" value="${item.refDilution || 1500}" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 text-xs font-bold" /></div>
+            </div>
+          </div>
+        `,
+        buttons: [
+          {
+            text: '保存库存', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            onClick: () => {
+              const name = (document.getElementById('inv-name').value || '').trim();
+              const specValue = Number(document.getElementById('inv-spec-val').value) || 0;
+              const specUnit = document.getElementById('inv-spec-unit').value;
+              const qty = Math.max(0, Math.floor(Number(document.getElementById('inv-qty').value) || 0));
+              const pkgUnit = document.getElementById('inv-pkg-unit').value;
+              const remainder = Math.max(0, Number(document.getElementById('inv-rem').value) || 0);
+              const refDilution = Math.max(1, Number(document.getElementById('inv-dil').value) || 1500);
+              if (!name || specValue <= 0) { showToast('请填写正确的名称与单件规格', 'error'); return; }
+              if (exist) Object.assign(exist, { name, specValue, specUnit, qty, pkgUnit, remainder, refDilution });
+              else list.unshift({ id: (isFert ? 'ft_' : 'ps_') + Date.now(), name, specValue, specUnit, qty, pkgUnit, remainder, refDilution });
+              saveState(); renderCurrentTab(); showToast(`已保存「${name}」`);
+            }
+          },
+          ...(exist ? [{
+            text: '删除此项', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600', keepOpen: true,
+            onClick: () => {
+              showDialog({
+                title: '确认删除药肥', html: `确定要删除 <b>${escapeHtml(exist.name)}</b> 吗？此操作不可撤销。`,
+                buttons: [
+                  { text: '确认删除', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white', onClick: () => { appState.dictionaries[tab] = appState.dictionaries[tab].filter(x => x.id !== id); saveState(); renderCurrentTab(); showToast('已删除'); } },
+                  { text: '取消' }
+                ]
+              });
+            }
+          }] : []),
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function openEditSimpleDictModal(tab, oldName) {
+      showDialog({
+        title: `管理「${escapeHtml(appState.categoryLabels[tab])}」词条`,
+        html: `
+          <div class="space-y-2.5 text-left">
+            <div><label class="text-[10px] font-bold text-slate-500">词条名称</label><input id="ed-simple-name" type="text" value="${escapeHtml(oldName)}" class="w-full mt-0.5 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-xs font-bold text-slate-900" /></div>
+            <label class="flex items-center gap-2 bg-agri-50/70 px-2.5 py-2 rounded-xl border border-agri-200/70 cursor-pointer">
+              <input id="ed-simple-sync" type="checkbox" checked class="w-4 h-4 accent-agri-700" />
+              <span class="text-[11px] font-semibold text-agri-900">改名时同步更新历史记录${tab === 'plants' ? '及植物库' : ''}</span>
+            </label>
+          </div>
+        `,
+        buttons: [
+          {
+            text: '保存修改', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            onClick: () => {
+              const newName = (document.getElementById('ed-simple-name').value || '').trim();
+              const sync = document.getElementById('ed-simple-sync').checked;
+              if (!newName) { showToast('名称不能为空', 'error'); return; }
+              if (newName !== oldName) renameSimpleDictItem(tab, oldName, newName, sync);
+            }
+          },
+          {
+            text: '删除此项', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-50 text-rose-600', keepOpen: true,
+            onClick: () => {
+              showDialog({
+                title: '确认删除词条', html: `确定要删除「<b>${escapeHtml(oldName)}</b>」吗？`,
+                buttons: [
+                  { text: '确认删除', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white', onClick: () => { appState.dictionaries[tab] = appState.dictionaries[tab].filter(x => x !== oldName); saveState(); renderCurrentTab(); showToast(`已删除「${oldName}」`); } },
+                  { text: '取消' }
+                ]
+              });
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function renameSimpleDictItem(tab, oldName, newName, syncHistory) {
+      const list = appState.dictionaries[tab], idx = list.indexOf(oldName);
+      if (idx === -1) return;
+      if (list.includes(newName)) { showToast('该名称已存在', 'error'); return; }
+      list[idx] = newName;
+      if (syncHistory) {
+        if (tab === 'areas') {
+          appState.records.forEach(r => { if (r.area === oldName) r.area = newName; });
+          appState.issues.forEach(i => { if (i.area === oldName) i.area = newName; });
+        } else if (tab === 'plants') {
+          appState.records.forEach(r => { if (r.plant === oldName) r.plant = newName; });
+          appState.issues.forEach(i => { if (i.plant === oldName) i.plant = newName; });
+          appState.plantsDb.forEach(p => { if (p.name === oldName) p.name = newName; });
+        } else if (tab === 'diseases') {
+          appState.records.forEach(r => { if (Array.isArray(r.diseases)) r.diseases = r.diseases.map(d => d === oldName ? newName : d); });
+          appState.issues.forEach(i => { if (i.suspectedDisease === oldName) i.suspectedDisease = newName; });
+        } else if (tab === 'pests') {
+          appState.records.forEach(r => { if (Array.isArray(r.pests)) r.pests = r.pests.map(p => p === oldName ? newName : p); });
+          appState.issues.forEach(i => { if (i.suspectedPest === oldName) i.suspectedPest = newName; });
+        }
+      }
+      saveState(); renderCurrentTab(); showToast(`已更名为「${newName}」`);
+    }
+
+    function renderAiProfilesManager(body) {
+      body.innerHTML = `
+        <div class="flex items-center justify-between mb-2.5">
+          <span class="text-xs font-bold text-slate-700">已保存的模型配置（点击直接切换）</span>
+          <button onclick="openAiProfileModal()" class="px-3 py-1.5 rounded-xl bg-agri-700 text-white text-xs font-bold shadow-sm">+ 新增模型配置</button>
+        </div>
+        <div class="space-y-2.5">
+          ${appState.aiProfiles.map(p => {
+            const active = p.id === appState.activeAiProfileId;
+            return `
+              <div onclick="appState.activeAiProfileId='${p.id}'; saveState(); renderCurrentTab(); showToast('已切换至 ${escapeHtml(p.alias)}');"
+                class="bg-white rounded-2xl p-3.5 border-2 transition-all cursor-pointer ${active ? 'border-agri-600 bg-agri-50/30 shadow-sm' : 'border-slate-200'}">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5">
+                      <span class="text-sm font-bold text-slate-900 truncate">${escapeHtml(p.alias)}</span>
+                      ${active ? `<span class="text-[10px] font-bold bg-agri-700 text-white px-2 py-0.5 rounded-full">✓ 当前启用</span>` : ''}
+                    </div>
+                    <div class="text-[11px] text-slate-500 mt-0.5">${escapeHtml(p.provider)} · ${escapeHtml(p.model)}</div>
+                    <div class="text-[10px] ${p.apiKey ? 'text-emerald-600 font-semibold' : 'text-amber-600'} mt-0.5">${p.apiKey ? '🔑 已配置 API Key' : '⚠️ 未填 Key（当前走模拟模式）'}</div>
+                  </div>
+                  <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                    <button onclick="openAiProfileModal('${p.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-xs font-bold">编辑</button>
+                    ${appState.aiProfiles.length > 1 ? `<button onclick="deleteAiProfile('${p.id}')" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-bold">删</button>` : ''}
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    function deleteAiProfile(id) {
+      appState.aiProfiles = appState.aiProfiles.filter(p => p.id !== id);
+      if (appState.activeAiProfileId === id && appState.aiProfiles[0]) appState.activeAiProfileId = appState.aiProfiles[0].id;
+      saveState(); renderCurrentTab(); showToast('已删除配置');
+    }
+
+    function openAiProfileModal(editId = null) {
+      const exist = editId ? appState.aiProfiles.find(p => p.id === editId) : null;
+      const p = exist || { alias: '', provider: 'Google Gemini', protocol: 'gemini', endpoint: AI_PRESET_TEMPLATES[0].endpoint, model: AI_PRESET_TEMPLATES[0].model, apiKey: '' };
+      const root = document.getElementById('modal-root');
+      if (root.classList.contains('hidden')) pushBackGuard();
+      root.classList.remove('hidden');
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col animate-slide-up shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <h3 class="text-base font-bold text-slate-900">${exist ? '编辑模型配置' : '新增 AI 模型配置'}</h3>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+          <div class="p-4 overflow-y-auto space-y-3 text-xs">
+            <div>
+              <label class="block font-bold text-slate-500 mb-1.5">快捷填充预设模板</label>
+              <div class="flex flex-wrap gap-1.5">${AI_PRESET_TEMPLATES.map(t => `<button type="button" onclick="applyAiTemplate('${t.id}')" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-agri-50 hover:text-agri-800 font-bold text-[11px]">${t.label}</button>`).join('')}</div>
+            </div>
+            <div><label class="block font-bold text-slate-500 mb-1">配置别名 *</label><input id="ap-alias" type="text" value="${escapeHtml(p.alias)}" placeholder="如：我的 Gemini / 公司 DeepSeek" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-bold" /></div>
+            <div class="grid grid-cols-2 gap-2">
+              <div><label class="block font-bold text-slate-500 mb-1">服务商</label><input id="ap-prov" type="text" value="${escapeHtml(p.provider)}" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2" /></div>
+              <div><label class="block font-bold text-slate-500 mb-1">协议格式</label><select id="ap-proto" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2 py-2 font-semibold"><option value="gemini" ${p.protocol==='gemini'?'selected':''}>Gemini 原生</option><option value="openai" ${p.protocol==='openai'?'selected':''}>OpenAI 兼容</option></select></div>
+            </div>
+            <div><label class="block font-bold text-slate-500 mb-1">接口地址 (Endpoint)</label><input id="ap-url" type="text" value="${escapeHtml(p.endpoint)}" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" /></div>
+            <div><label class="block font-bold text-slate-500 mb-1">模型 ID (Model)</label><input id="ap-model" type="text" value="${escapeHtml(p.model)}" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold" /></div>
+            <div><label class="block font-bold text-slate-500 mb-1">API Key</label><input id="ap-key" type="password" value="${escapeHtml(p.apiKey)}" placeholder="填入对应平台 API Key..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2" /></div>
+          </div>
+          <div class="p-4 safe-bottom border-t border-slate-100 bg-white shrink-0">
+            <button onclick="saveAiProfileForm('${editId || ''}')" class="w-full py-3 rounded-2xl bg-agri-700 text-white font-bold text-sm shadow-md">保存配置并加入切换列表</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function applyAiTemplate(id) {
+      const t = AI_PRESET_TEMPLATES.find(x => x.id === id);
+      if (!t) return;
+      document.getElementById('ap-alias').value = t.id === 'custom' ? '自定义模型' : t.label;
+      document.getElementById('ap-prov').value = t.label;
+      document.getElementById('ap-proto').value = t.protocol;
+      document.getElementById('ap-url').value = t.endpoint;
+      document.getElementById('ap-model').value = t.model;
+    }
+
+    function saveAiProfileForm(editId) {
+      const alias = document.getElementById('ap-alias').value.trim(), model = document.getElementById('ap-model').value.trim();
+      if (!alias || !model) { showToast('请填写配置别名和模型 ID', 'error'); return; }
+      const payload = {
+        alias, provider: document.getElementById('ap-prov').value.trim() || '自定义',
+        protocol: document.getElementById('ap-proto').value,
+        endpoint: document.getElementById('ap-url').value.trim(),
+        model, apiKey: document.getElementById('ap-key').value.trim()
+      };
+      if (editId) {
+        const idx = appState.aiProfiles.findIndex(x => x.id === editId);
+        if (idx >= 0) appState.aiProfiles[idx] = { ...appState.aiProfiles[idx], ...payload };
+      } else {
+        const newId = 'prof_' + Date.now();
+        appState.aiProfiles.unshift({ id: newId, ...payload });
+        appState.activeAiProfileId = newId;
+      }
+      saveState(); closeModal(); renderCurrentTab(); showToast(`已保存「${alias}」`);
+    }
+
+    // 子区三：安卓 APK 强化版备份恢复（原生系统分享发微信/文件管理 + 下载 + 剪贴板兜底）
+    function renderBackupPanel(body) {
+      const photoCount = appState.issues.reduce((sum, i) => sum + (i.photos?.length || 0), 0);
+      body.innerHTML = `
+        <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3 text-xs">
+          <div class="flex items-center justify-between">
+            <h3 class="font-bold text-slate-800">💾 本地备份与换机恢复</h3>
+            <span class="text-[10px] font-bold bg-agri-50 text-agri-800 px-2 py-0.5 rounded-full">IndexedDB 大容量存储</span>
+          </div>
+          <div class="bg-slate-50 rounded-xl p-2.5 text-[11px] text-slate-600 grid grid-cols-3 gap-2 text-center">
+            <div><div class="font-bold text-slate-900 text-sm">${appState.records.length}</div>农事记录</div>
+            <div><div class="font-bold text-slate-900 text-sm">${appState.issues.length}</div>巡查问题</div>
+            <div><div class="font-bold text-slate-900 text-sm">${photoCount}</div>现场照片</div>
+          </div>
+
+          <button onclick="exportJsonBackup()" class="w-full py-3 rounded-xl bg-agri-700 text-white font-bold shadow-sm active:scale-[0.98]">📤 导出 / 分享本地备份 (JSON)</button>
+          <label class="block w-full py-3 rounded-xl bg-slate-800 text-white font-bold text-center cursor-pointer active:scale-[0.98]">
+            📂 从文件恢复备份（支持智能合并 / 覆盖）
+            <input type="file" accept=".json,application/json,text/plain" class="hidden" onchange="previewRestoreBackup(this)" />
+          </label>
+
+          <div class="grid grid-cols-2 gap-2 pt-1">
+            <button onclick="copyJsonBackup()" class="py-2 rounded-xl bg-slate-100 text-slate-700 font-bold border border-slate-200">📋 复制备份文本</button>
+            <button onclick="openPasteRestoreDialog()" class="py-2 rounded-xl bg-slate-100 text-slate-700 font-bold border border-slate-200">📝 粘贴文本恢复</button>
+          </div>
+          <button onclick="resetDemoData()" class="w-full py-2.5 rounded-xl bg-rose-50 text-rose-600 font-bold border border-rose-200">🔄 重置为初始演示数据</button>
+        </div>
+      `;
+    }
+
+    function buildBackupJsonString() {
+      return JSON.stringify({ app: '田间管家', version: 5, exportedAt: new Date().toISOString(), ...getPersistPayload() }, null, 2);
+    }
+
+    async function exportJsonBackup() {
+      const jsonStr = buildBackupJsonString();
+      const filename = `田间管家备份_${new Date().toISOString().slice(0,10)}.json`;
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+
+      // 优先调用安卓原生分享（可直接发送到微信文件传输助手、手机文件管理或云盘）
+      try {
+        const file = new File([blob], filename, { type: 'application/json' });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ title: '田间管家数据备份', text: '田间管家 JSON 备份文件', files: [file] });
+          showToast('已调起系统分享备份');
+          return;
+        }
+      } catch (e) { if (e && e.name === 'AbortError') return; }
+
+      // 标准文件下载
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      showToast('已导出 JSON 备份文件');
+    }
+
+    async function copyJsonBackup() {
+      try {
+        await navigator.clipboard.writeText(buildBackupJsonString());
+        showToast('备份文本已复制，可直接发到微信收藏');
+      } catch (e) { showToast('当前环境禁止自动复制，请使用文件导出', 'error'); }
+    }
+
+    function openPasteRestoreDialog() {
+      showDialog({
+        title: '粘贴备份文本恢复',
+        html: `<textarea id="paste-bk-inp" rows="5" placeholder="粘贴此前复制的 JSON 备份内容..." class="w-full bg-slate-50 border border-slate-300 rounded-xl p-2.5 text-[11px] font-mono"></textarea>`,
+        buttons: [
+          {
+            text: '解析并选择恢复方式', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white', keepOpen: true,
+            onClick: () => {
+              try {
+                const p = JSON.parse(document.getElementById('paste-bk-inp').value.trim());
+                showRestoreModeDialog(p);
+              } catch (err) { showToast('JSON 格式有误，请检查是否复制完整', 'error'); }
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function previewRestoreBackup(input) {
+      const file = input.files?.[0]; if (!file) return;
+      const reader = new FileReader();
+      reader.onload = e => {
+        try { showRestoreModeDialog(JSON.parse(e.target.result)); }
+        catch (err) { showToast('备份文件格式错误', 'error'); }
+        input.value = '';
+      };
+      reader.readAsText(file);
+    }
+
+    function showRestoreModeDialog(p) {
+      showDialog({
+        title: '选择备份恢复模式',
+        html: `检测到：<b>${p.records?.length||0}</b> 条农事、<b>${p.issues?.length||0}</b> 条问题、<b>${p.plantsDb?.length||0}</b> 种植物。`,
+        buttons: [
+          { text: '🔀 智能合并备份（去重不覆盖现有数据）', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white', onClick: () => mergeBackup(p) },
+          { text: '⚠️ 完全覆盖恢复', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white', onClick: () => { applyLoadedPayload(p); saveState(); updateHeaderMeta(); updateNavUI(); renderCurrentTab(); showToast('已覆盖恢复'); } },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    function mergeBackup(p) {
+      let addR = 0, addI = 0, addP = 0;
+      const rIds = new Set(appState.records.map(r => r.id));
+      (p.records || []).forEach(r => { if (!rIds.has(r.id)) { appState.records.push(r); rIds.add(r.id); addR++; } });
+      const iIds = new Set(appState.issues.map(i => i.id));
+      (p.issues || []).forEach(i => { if (!iIds.has(i.id)) { appState.issues.push(i); iIds.add(i.id); addI++; } });
+      const pNames = new Set(appState.plantsDb.map(x => x.name));
+      (p.plantsDb || []).forEach(x => { if (!pNames.has(x.name)) { appState.plantsDb.push(x); pNames.add(x.name); addP++; } });
+      (p.customPotSpecs || []).forEach(sp => { if (!appState.customPotSpecs.includes(sp)) appState.customPotSpecs.push(sp); });
+      saveState(); updateNavUI(); renderCurrentTab();
+      showDialog({ title: '合并完成', html: `本次智能合并新增：<b>${addR}</b> 条农事、<b>${addI}</b> 条巡查问题、<b>${addP}</b> 种植物档案。`, buttons: [{ text: '知道了', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white' }] });
+    }
+
+    function resetDemoData() {
+      showDialog({
+        title: '重置演示数据', html: '确定要清空当前本地数据并恢复初始演示数据吗？建议先导出备份。',
+        buttons: [
+          {
+            text: '确认重置', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
+            onClick: async () => {
+              try { await IDBHelper.clear(); } catch (e) {}
+              localStorage.removeItem(STORAGE_KEY);
+              location.reload();
+            }
+          },
+          { text: '取消' }
+        ]
+      });
+    }
+
+    window.addEventListener('DOMContentLoaded', async () => {
+      await loadState();
+      updateHeaderMeta();
+      updateNavUI();
+      renderCurrentTab();
+    });
+  </script>
+</body>
+</html>
