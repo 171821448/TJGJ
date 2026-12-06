@@ -59,6 +59,17 @@ jobs:
           npm init -y
           npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           npx cap init "田间管家" "com.tianjian.guanjia" --web-dir www
+      - name: 开启 CapacitorHttp 绕过跨域
+        run: |
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            cfg.plugins = cfg.plugins || {};
+            cfg.plugins.CapacitorHttp = { enabled: true };
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2));
+            console.log(fs.readFileSync('capacitor.config.json', 'utf8'));
+          "
+
           npx cap add android
 
       - name: 5. 注入网络、相册与相机权限
