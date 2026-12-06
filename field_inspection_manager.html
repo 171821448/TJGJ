@@ -281,6 +281,14 @@
 
     const DEFAULT_AI_PROFILES = [
       {
+        id: 'prof_zhipu_v',
+        name: '智谱免费看图 GLM-4.6V-Flash',
+        provider: 'openai',
+        endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+        model: 'glm-4.6v-flash',
+        apiKey: ''
+      },
+      {
         id: 'prof_gemini',
         name: 'Google Gemini 2.5 Flash',
         provider: 'gemini',
@@ -307,10 +315,11 @@
     ];
 
     const AI_PRESETS = [
+      { label: '智谱免费看图(推荐)', provider: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4.6v-flash' },
+      { label: '智谱免费文本', provider: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4-flash-250414' },
       { label: 'Google Gemini', provider: 'gemini', endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent', model: 'gemini-2.5-flash' },
       { label: 'DeepSeek', provider: 'openai', endpoint: 'https://api.deepseek.com/v1/chat/completions', model: 'deepseek-chat' },
       { label: '通义千问 (看图)', provider: 'openai', endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions', model: 'qwen-vl-plus' },
-      { label: '智谱 GLM-4V', provider: 'openai', endpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions', model: 'glm-4v-flash' },
       { label: 'Kimi / Moonshot', provider: 'openai', endpoint: 'https://api.moonshot.cn/v1/chat/completions', model: 'moonshot-v1-8k' },
       { label: '自定义 OpenAI 兼容', provider: 'openai', endpoint: 'https://api.openai.com/v1/chat/completions', model: 'gpt-4o-mini' }
     ];
@@ -1172,7 +1181,11 @@
           btn.textContent = '✨ 联网填充'; btn.disabled = false;
           return;
         }
-      } catch (e) {}
+      } catch (e) {
+        if (e.message !== 'NO_KEY') {
+          showToast('联网填充失败：' + String(e.message || '').slice(0, 36), 'error');
+        }
+      }
       // 本地离线兜底智能填充
       const isFlower = /兰|花|梅|玫|月季|茉莉|杜鹃|绣球|茶花/.test(name);
       document.getElementById('pl-cat').value = isFlower ? '观花类' : '观叶类';
@@ -2142,40 +2155,159 @@
       return appState.aiProfiles.find(p => p.id === appState.activeAiProfileId) || appState.aiProfiles[0];
     }
 
-    async function callActiveAi({ prompt, imageBase64 = null }) {
-      const prof = getActiveAiProfile();
-      if (!prof || !prof.apiKey) throw new Error('NO_KEY');
+    // 通用 POST JSON：在 HBuilderX / 5+App 打包环境中自动使用原生请求绕过 CORS 跨域拦截
+    function httpPostJson(url, headers, payload, timeoutMs = 45000) {
+      return new Promise((resolve, reject) => {
+        const bodyStr = JSON.stringify(payload);
+        if (window.plus && plus.net && plus.net.XMLHttpRequest) {
+          try {
+            const xhr = new plus.net.XMLHttpRequest();
+            xhr.timeout = timeoutMs;
+            xhr.open('POST', url);
+            Object.entries(headers || {}).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+            xhr.onreadystatechange = () => {
+              if (xhr.readyState === 4) {
+                resolve({ ok: xhr.status >= 200 && xhr.status < 300, status: xhr.status, text: xhr.responseText || '' });
+              }
+            };
+            xhr.onerror = () => reject(new Error('NETWORK_ERROR: 原生网络请求失败，请检查手机网络与接口地址'));
+            xhr.ontimeout = () => reject(new Error('TIMEOUT: 请求超时，请稍后重试'));
+            xhr.send(bodyStr);
+            return;
+          } catch (e) {}
+        }
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        fetch(url, {
+          method: 'POST',
+          headers,
+          body: bodyStr,
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(async resp => {
+          if (timer) clearTimeout(timer);
+          const text = await resp.text();
+          resolve({ ok: resp.ok, status: resp.status, text });
+        }).catch(err => {
+          if (timer) clearTimeout(timer);
+          if (err && err.name === 'AbortError') reject(new Error('TIMEOUT: 请求超过45秒未响应，请重试'));
+          else reject(err);
+        });
+      });
+    }
+
+    function diagnoseAiError(err, prof, hasImage) {
+      const raw = String(err?.message || err || '未知错误');
+      if (raw === 'NO_KEY') return '尚未填写 API Key，请前往「管理 → AI模型」填入 Key。';
+      const lower = raw.toLowerCase();
+      if (lower.includes('failed to fetch') || lower.includes('load failed') || lower.includes('networkerror') || lower.includes('network_error')) {
+        return `网络请求被拦截或连接失败（${raw}）。若你在浏览器直接打开本地 HTML，智谱接口会被浏览器 CORS 跨域策略拦截，请打包成 APK 后在手机上使用，或检查网络是否通畅。`;
+      }
+      if (raw.includes('TIMEOUT')) return '请求超时（超过45秒），免费模型高峰期响应较慢，请稍后再试。';
+      if (raw.includes('1213') || (hasImage && (prof?.model || '').toLowerCase() === 'glm-4v-flash')) {
+        return `模型「${prof?.model || ''}」不支持本地 Base64 照片（智谱 glm-4v-flash 仅支持公网图片链接）。请在「管理 → AI模型」把模型 ID 改为免费新版 glm-4.6v-flash（支持直接发本地照片）！
+原始返回：${raw}`;
+      }
+      if (raw.includes('1113')) {
+        return `账户余额不足或所选模型不是免费版（错误码 1113）。请确认模型 ID 填写的是免费模型：glm-4.6v-flash（看图+文字）或 glm-4-flash-250414（纯文字），注意 glm-4-flashx / glm-4v-plus 属于收费模型。
+原始返回：${raw}`;
+      }
+      if (raw.includes('HTTP 401') || raw.includes('1000') || raw.includes('1001') || raw.includes('1002') || raw.includes('1003') || raw.includes('1004')) {
+        return `API Key 验证失败（401）。请检查：
+1. Key 是否复制完整（智谱 Key 格式通常为 id.secret 两段，中间带点号）；
+2. 国内站（open.bigmodel.cn）与海外站（api.z.ai）的 Key 互不通用。
+原始返回：${raw}`;
+      }
+      if (raw.includes('1302') || raw.includes('HTTP 429')) {
+        return `触发免费模型并发/频率限制（429/1302），请等待 3~5 秒后重试。
+原始返回：${raw}`;
+      }
+      if (raw.includes('1210') || raw.includes('1214')) {
+        return `接口参数或模型名不合法（错误码 1210/1214）。若使用智谱免费版，建议把模型 ID 改为 glm-4.6v-flash 或 glm-4-flash-250414。
+原始返回：${raw}`;
+      }
+      if (raw.includes('HTTP 404')) {
+        return `接口地址或模型 ID 不存在（404）。智谱国内站地址应为：https://open.bigmodel.cn/api/paas/v4/chat/completions
+原始返回：${raw}`;
+      }
+      return raw;
+    }
+
+    function normalizeOpenAiEndpoint(ep) {
+      let u = String(ep || '').trim().replace(/\/+$/, '');
+      if (u && !u.endsWith('/chat/completions') && (u.endsWith('/v1') || u.endsWith('/v4') || u.includes('bigmodel.cn/api/paas/v4'))) {
+        u = u + '/chat/completions';
+      }
+      return u;
+    }
+
+    function cleanApiKey(k) {
+      return String(k || '').trim().replace(/^Bearer\s+/i, '').trim();
+    }
+
+    async function callAiWithProfile(prof, { prompt, imageBase64 = null }) {
+      const apiKey = cleanApiKey(prof?.apiKey);
+      if (!prof || !apiKey) throw new Error('NO_KEY');
+      const model = String(prof.model || '').trim();
+      if (!model) throw new Error('未填写模型 ID');
 
       if (prof.provider === 'gemini') {
-        const url = prof.endpoint.replace('{model}', encodeURIComponent(prof.model)) + `?key=${encodeURIComponent(prof.apiKey)}`;
+        const url = String(prof.endpoint || '').trim().replace('{model}', encodeURIComponent(model)) + `?key=${encodeURIComponent(apiKey)}`;
         const parts = [{ text: prompt }];
         if (imageBase64) {
           const m = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
           if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
         }
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ contents: [{ parts }] })
-        });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const data = await resp.json();
+        const res = await httpPostJson(url, { 'Content-Type': 'application/json' }, { contents: [{ parts }] });
+        if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.text.slice(0, 260)}`);
+        const data = JSON.parse(res.text || '{}');
         const text = data.candidates?.[0]?.content?.parts?.map(p => p.text).join('\n') || '未获取到回复';
         return { text, source: prof.name };
       } else {
+        const endpoint = normalizeOpenAiEndpoint(prof.endpoint);
+        const isZhipu = endpoint.includes('bigmodel.cn') || endpoint.includes('z.ai');
+        // 拦截旧版 glm-4v-flash 传本地 Base64 图片必报错的坑，自动给出明确提示
+        if (isZhipu && model.toLowerCase() === 'glm-4v-flash' && imageBase64) {
+          throw new Error('HTTP 400 (1213): glm-4v-flash 不支持 Base64 本地图片，请将模型 ID 改为 glm-4.6v-flash');
+        }
         const content = imageBase64
-          ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imageBase64 } }]
+          ? [{ type: 'image_url', image_url: { url: imageBase64 } }, { type: 'text', text: prompt }]
           : prompt;
-        const resp = await fetch(prof.endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${prof.apiKey}` },
-          body: JSON.stringify({ model: prof.model, messages: [{ role: 'user', content }] })
-        });
-        if (!resp.ok) throw new Error('HTTP ' + resp.status);
-        const data = await resp.json();
-        const text = data.choices?.[0]?.message?.content || '未获取到回复';
-        return { text, source: prof.name };
+        const body = { model, messages: [{ role: 'user', content }] };
+        if (isZhipu) {
+          body.max_tokens = 1500;
+          // glm-4.5/4.6 系列可关闭思考加速响应，避免超时
+          if (/glm-4\.[56]/i.test(model)) {
+            body.thinking = { type: 'disabled' };
+          }
+        }
+        const res = await httpPostJson(endpoint, {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`
+        }, body);
+        if (!res.ok) {
+          let errMsg = res.text.slice(0, 260);
+          try {
+            const ej = JSON.parse(res.text);
+            const code = ej?.error?.code || ej?.code || '';
+            const msg = ej?.error?.message || ej?.msg || ej?.message || '';
+            if (code || msg) errMsg = `${code ? `[${code}] ` : ''}${msg}`;
+          } catch (e) {}
+          throw new Error(`HTTP ${res.status}: ${errMsg}`);
+        }
+        const data = JSON.parse(res.text || '{}');
+        const msgObj = data.choices?.[0]?.message || {};
+        let text = msgObj.content;
+        if (Array.isArray(text)) {
+          text = text.map(x => x.text || '').join('\n');
+        }
+        if (!text && msgObj.reasoning_content) text = msgObj.reasoning_content;
+        return { text: String(text || '模型返回了空内容，请重试'), source: prof.name };
       }
+    }
+
+    async function callActiveAi({ prompt, imageBase64 = null }) {
+      const prof = getActiveAiProfile();
+      return callAiWithProfile(prof, { prompt, imageBase64 });
     }
 
     function openQuickSwitchAiModal() {
@@ -2332,12 +2464,20 @@
       const invNames = appState.dictionaries.pesticides.filter(p => p.qty > 0 || p.remainder > 0).map(p => p.name).slice(0, 15).join('、');
       const fullPrompt = `你是专业苗圃植保专家。请直接、简明地回答用户的具体问题（不要附带无关的全局工作计划）。如果涉及用药，请优先从库存（${invNames || '常规药剂'}）推荐，并附上200L药桶和140L药桶的具体ml或g用量。\n用户问题：${q}`;
       let answer = '', source = '';
+      const activeProf = getActiveAiProfile();
       try {
         const res = await callActiveAi({ prompt: fullPrompt, imageBase64: aiPendingImage });
         answer = res.text; source = res.source;
       } catch (e) {
-        source = '本地植保知识兜底 (配置 API Key 后支持真图识别)';
-        answer = `收到提问：「${q}」${aiPendingImage ? '（已附现场图片，请前往「管理 → AI模型」填入支持视觉的 API Key 以启用联网看图诊断）' : ''}\n\n【常用排查与 200L / 140L 用药参考】\n1. 若为刺吸虫害(蓟马/介壳虫/粉虱)：推荐 22.4%螺虫乙酯(3000倍) → 200L需 66.7ml，140L需 46.7ml。\n2. 若为叶斑/炭疽病害：推荐 10%苯醚甲环唑(1500倍) → 200L需 133.3g，140L需 93.3g。\n3. 若为红蜘蛛：推荐 43%联苯肼酯(2000倍) → 200L需 100ml，140L需 70ml。`;
+        const diag = diagnoseAiError(e, activeProf, !!aiPendingImage);
+        if (e.message === 'NO_KEY') {
+          source = '本地植保知识兜底 (未填写 API Key)';
+          answer = `提示：尚未配置 API Key，已给出本地通用参考。\n\n【常用排查与 200L / 140L 用药参考】\n1. 若为刺吸虫害(蓟马/介壳虫/粉虱)：推荐 22.4%螺虫乙酯(3000倍) → 200L需 66.7ml，140L需 46.7ml。\n2. 若为叶斑/炭疽病害：推荐 10%苯醚甲环唑(1500倍) → 200L需 133.3g，140L需 93.3g。\n3. 若为红蜘蛛：推荐 43%联苯肼酯(2000倍) → 200L需 100ml，140L需 70ml。`;
+        } else {
+          showToast('AI 调用失败，请查看卡片内的具体报错原因', 'error');
+          source = `⚠️ 调用失败 (${activeProf?.name || '当前模型'})`;
+          answer = `❌ 在线模型调用失败\n模型：${activeProf?.model || '未填'}\n原因诊断：${diag}\n\n💡 建议：前往「管理 → AI模型」点击「⚡ 测试连接」排查，或切换智谱免费新版模型 glm-4.6v-flash。`;
+        }
       }
       appState.aiQaHistory.unshift({
         id: 'qa_' + Date.now(),
@@ -2387,14 +2527,22 @@
       const recent = appState.records.slice(0, 12);
       const fmtIss = x => `${x.area}${x.plant ? `(${x.plant})` : ''}:${x.issueDetail || x.issueCategory || x.description || '现场照片待复查'}`;
       let content = '', source = '';
+      const activeProf = getActiveAiProfile();
       try {
         const res = await callActiveAi({
           prompt: `当前苗圃「${appState.farmName}」：待处理巡查问题（${pending.map(fmtIss).join('；') || '无'}）；近期农事（${recent.map(r => `${r.datetime.slice(5, 10)} ${r.area} ${r.plant || ''} ${r.type}`).join('；') || '无'}）。请给出：1.优先处置顺序；2.避免抗性的轮换用药方案（必须给出200L和140L药桶的具体ml/g用量）；3.水肥与温湿管理提醒。`
         });
         content = res.text; source = res.source;
       } catch (e) {
-        source = '本地智能分析 (未填 Key)';
-        content = `【${appState.farmName} · 1. 优先处置待处理问题】\n${pending.length ? pending.map((x, i) => `${i + 1}. ${fmtIss(x)} [${x.severity || '中度'}]`).join('\n') : '当前苗圃无待处理问题，维持常规一周一巡即可。'}\n\n【2. 200L / 140L 轮换用药参考】\n• 若近期用过螺虫乙酯，下次防蓟马建议轮换 10%虫螨腈(1500倍)：200L需 133.3ml，140L需 93.3ml。\n• 杀螨轮换 43%联苯肼酯(2000倍)：200L需 100ml，140L需 70ml。\n• 叶斑预防建议 25%吡唑醚菌酯(2000倍)：200L需 100ml，140L需 70ml。`;
+        const diag = diagnoseAiError(e, activeProf, false);
+        if (e.message === 'NO_KEY') {
+          source = '本地智能分析 (未填 Key)';
+          content = `【${appState.farmName} · 1. 优先处置待处理问题】\n${pending.length ? pending.map((x, i) => `${i + 1}. ${fmtIss(x)} [${x.severity || '中度'}]`).join('\n') : '当前苗圃无待处理问题，维持常规一周一巡即可。'}\n\n【2. 200L / 140L 轮换用药参考】\n• 若近期用过螺虫乙酯，下次防蓟马建议轮换 10%虫螨腈(1500倍)：200L需 133.3ml，140L需 93.3ml。\n• 杀螨轮换 43%联苯肼酯(2000倍)：200L需 100ml，140L需 70ml。\n• 叶斑预防建议 25%吡唑醚菌酯(2000倍)：200L需 100ml，140L需 70ml。`;
+        } else {
+          showToast('AI 分析调用失败，请查看错误原因', 'error');
+          source = `⚠️ 调用失败 (${activeProf?.name || '当前模型'})`;
+          content = `❌ 在线分析调用失败\n模型：${activeProf?.model || '未填'}\n原因诊断：${diag}\n\n——— 以下为本地基础参考 ———\n【${appState.farmName} · 待处理问题】\n${pending.length ? pending.map((x, i) => `${i + 1}. ${fmtIss(x)} [${x.severity || '中度'}]`).join('\n') : '暂无待处理问题。'}`;
+        }
       }
       appState.aiPlanHistory.unshift({
         id: 'pl_' + Date.now(),
@@ -2912,13 +3060,19 @@
       });
     }
 
-    // AI 模型配置面板（多套保存 + 一键秒切）
+    // AI 模型配置面板（多套保存 + 一键秒切 + 一键测试连接）
     function renderAiSettingsPanel(body) {
       body.innerHTML = `
         <div class="space-y-2.5 text-xs">
           <div class="flex items-center justify-between">
             <span class="font-bold text-slate-800">已保存的 AI 配置（点击直接切换）</span>
             <button onclick="openEditAiProfileModal(null)" class="px-3 py-1.5 rounded-xl bg-agri-700 text-white font-bold">+ 新增配置</button>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-900 leading-relaxed">
+            <b>💡 免费智谱配置避坑提示：</b><br/>
+            • 看图+问答请填 <b>glm-4.6v-flash</b>（支持相册本地图）；旧版 <code>glm-4v-flash</code> 不支持发本地图。<br/>
+            • 纯文字免费极速版可填 <b>glm-4-flash-250414</b>。<br/>
+            • 国内站地址：<code>https://open.bigmodel.cn/api/paas/v4/chat/completions</code>
           </div>
           ${appState.aiProfiles.map(p => {
             const active = p.id === appState.activeAiProfileId;
@@ -2933,13 +3087,50 @@
                     <div class="text-[11px] text-slate-500 mt-1 truncate">模型：${escapeHtml(p.model)}</div>
                     <div class="text-[11px] ${p.apiKey ? 'text-emerald-700' : 'text-amber-600'} mt-0.5">${p.apiKey ? '🔑 Key 已配置' : '⚠️ 尚未填写 API Key'}</div>
                   </div>
-                  <button onclick="event.stopPropagation(); openEditAiProfileModal('${p.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold shrink-0">编辑</button>
+                  <div class="flex items-center gap-1.5 shrink-0" onclick="event.stopPropagation()">
+                    <button onclick="testAiProfileById('${p.id}')" class="px-2.5 py-1 rounded-lg bg-agri-50 text-agri-800 border border-agri-200 font-bold">⚡ 测试</button>
+                    <button onclick="openEditAiProfileModal('${p.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">编辑</button>
+                  </div>
                 </div>
               </div>
             `;
           }).join('')}
         </div>
       `;
+    }
+
+    async function testAiProfileObj(prof) {
+      showToast(`正在测试「${prof.model || prof.name}」连通性...`, 'info');
+      const t0 = Date.now();
+      try {
+        const res = await callAiWithProfile(prof, { prompt: '请仅回复两个字母：OK' });
+        const ms = Date.now() - t0;
+        showDialog({
+          title: '✅ API 连接测试成功',
+          html: `<div class="space-y-1.5 text-left">
+            <div><b>模型：</b>${escapeHtml(prof.model)}</div>
+            <div><b>耗时：</b>${ms} ms</div>
+            <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-emerald-900 mt-1"><b>返回内容：</b>${escapeHtml(res.text.slice(0, 120))}</div>
+          </div>`,
+          buttons: [{ text: '太好了', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white' }]
+        });
+      } catch (e) {
+        const diag = diagnoseAiError(e, prof, false);
+        showDialog({
+          title: '❌ API 连接测试失败',
+          html: `<div class="space-y-2 text-left">
+            <div><b>当前模型：</b><code>${escapeHtml(prof.model || '(未填)')}</code></div>
+            <div><b>接口地址：</b><span class="break-all text-[10px] text-slate-500">${escapeHtml(prof.endpoint || '(未填)')}</span></div>
+            <div class="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-rose-900 whitespace-pre-wrap">${escapeHtml(diag)}</div>
+          </div>`,
+          buttons: [{ text: '我知道了', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-white' }]
+        });
+      }
+    }
+
+    function testAiProfileById(id) {
+      const p = appState.aiProfiles.find(x => x.id === id);
+      if (p) testAiProfileObj(p);
     }
 
     function applyAiPresetToModal(idx) {
@@ -2986,20 +3177,39 @@
             onClick: () => {
               const name = (document.getElementById('ai-p-name')?.value || '').trim();
               const model = (document.getElementById('ai-p-model')?.value || '').trim();
-              const endpoint = (document.getElementById('ai-p-url')?.value || '').trim();
+              const provider = document.getElementById('ai-p-prov')?.value || 'openai';
+              let endpoint = (document.getElementById('ai-p-url')?.value || '').trim();
+              if (provider !== 'gemini') endpoint = normalizeOpenAiEndpoint(endpoint);
               if (!name || !model || !endpoint) { showToast('请补全名称、模型与接口地址', 'error'); return false; }
               const obj = {
                 id: exist ? exist.id : ('prof_' + Date.now()),
                 name,
-                provider: document.getElementById('ai-p-prov')?.value || 'openai',
+                provider,
                 model,
                 endpoint,
-                apiKey: (document.getElementById('ai-p-key')?.value || '').trim()
+                apiKey: cleanApiKey(document.getElementById('ai-p-key')?.value || '')
               };
               if (exist) Object.assign(exist, obj);
               else appState.aiProfiles.push(obj);
               appState.activeAiProfileId = obj.id;
               saveState(); renderCurrentTab(); showToast(`已保存并切换至「${name}」`);
+            }
+          },
+          {
+            text: '⚡ 保存前先测试连接',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-50 text-agri-800 border border-agri-200',
+            keepOpen: true,
+            onClick: () => {
+              const provider = document.getElementById('ai-p-prov')?.value || 'openai';
+              let endpoint = (document.getElementById('ai-p-url')?.value || '').trim();
+              if (provider !== 'gemini') endpoint = normalizeOpenAiEndpoint(endpoint);
+              testAiProfileObj({
+                name: (document.getElementById('ai-p-name')?.value || '').trim() || '测试配置',
+                provider,
+                model: (document.getElementById('ai-p-model')?.value || '').trim(),
+                endpoint,
+                apiKey: cleanApiKey(document.getElementById('ai-p-key')?.value || '')
+              });
             }
           },
           ...(exist && appState.aiProfiles.length > 1 ? [{
