@@ -1,0 +1,99 @@
+name: Build Tianjian Guanjia APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. 拉取仓库文件
+        uses: actions/checkout@v4
+
+      - name: 2. 配置 Node.js 22 与 Java 21
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 2b. 配置 Java 21 (Capacitor 7 所需)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: 3. 自动整理网页文件并离线化样式表（支持大棚断网使用）
+        run: |
+          mkdir -p www/lib
+          if [ -f "www/index.html" ]; then
+            SRC="www/index.html"
+          elif [ -f "index.html" ]; then
+            SRC="index.html"
+          elif [ -f "field_inspection_manager.html" ]; then
+            SRC="field_inspection_manager.html"
+          else
+            echo "❌ 未找到 HTML 文件，请确认已上传 field_inspection_manager.html"
+            exit 1
+          fi
+          # 自动清理可能误复制的 markdown 代码块标记
+          python3 -c "
+          p = '$SRC'
+          s = open(p, 'r', encoding='utf-8').read().strip()
+          if s.startswith('\`\`\`'):
+              s = '\n'.join(s.splitlines()[1:])
+          if s.endswith('\`\`\`'):
+              s = '\n'.join(s.splitlines()[:-1])
+          open('www/index.html', 'w', encoding='utf-8').write(s)
+          "
+          # 下载 Tailwind CSS 到本地，确保断网界面不乱
+          curl -sSL -A "Mozilla/5.0" "https://cdn.tailwindcss.com" -o www/lib/tailwind.js || true
+          if [ -s www/lib/tailwind.js ] && [ $(wc -c < www/lib/tailwind.js) -gt 50000 ]; then
+            sed -i 's|https://cdn.tailwindcss.com|./lib/tailwind.js|g' www/index.html
+            echo "✅ Tailwind CSS 已成功离线内置到 APK"
+          else
+            echo "⚠️ Tailwind 下载跳过，保留在线加载"
+          fi
+
+      - name: 4. 创建 Capacitor 7 Android 原生工程
+        run: |
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap init "田间管家" "com.tianjian.guanjia" --web-dir www
+          npx cap add android
+
+      - name: 5. 注入网络、相册与相机权限
+        run: |
+          python3 - << 'EOF'
+          path = "android/app/src/main/AndroidManifest.xml"
+          txt = open(path, "r", encoding="utf-8").read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+              <uses-permission android:name="android.permission.CAMERA" />"""
+          if '<uses-permission android:name="android.permission.INTERNET" />' in txt:
+              txt = txt.replace('    <uses-permission android:name="android.permission.INTERNET" />', perms, 1)
+          else:
+              txt = txt.replace('<manifest', perms + '\n<manifest', 1)
+          if 'android:usesCleartextTraffic' not in txt:
+              txt = txt.replace('<application', '<application android:usesCleartextTraffic="true"', 1)
+          open(path, "w", encoding="utf-8").write(txt)
+          EOF
+          npx cap sync android
+
+      - name: 6. 云端编译 Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: 7. 整理并上传成品 APK 安装包
+        run: |
+          mkdir -p output
+          cp android/app/build/outputs/apk/debug/app-debug.apk output/TianjianGuanjia.apk
+
+      - name: 8. 输出可下载的安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: TianjianGuanjia-APK
+          path: output/TianjianGuanjia.apk
+          retention-days: 30
