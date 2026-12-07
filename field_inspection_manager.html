@@ -262,8 +262,9 @@
     const DEFAULT_PRUNE_TYPES = ['修剪老叶/黄叶', '剪除病叶/枯尖', '疏叶通风透光', '打顶/控型修剪', '换盆/缓苗修叶'];
     const DEFAULT_PRUNE_DISINFECT = ['工具酒精消毒', '切口涂多菌灵', '剪后喷保护杀菌剂', '未特殊处理'];
 
+    const APP_BUILD_VERSION = 'v3.0';
     const DEFAULT_QUICK_PROMPTS = [
-      '看图诊断是什么病虫害，并给出200L/140L用药方案'
+      '看图诊断是什么病虫害，并给出推荐方案（20L）'
     ];
 
     const LEGACY_DEFAULT_QUICK_PROMPTS = [
@@ -569,6 +570,7 @@
       records: JSON.parse(JSON.stringify(DEFAULT_RECORDS)),
       issues: JSON.parse(JSON.stringify(DEFAULT_ISSUES)),
       quickPrompts: [...DEFAULT_QUICK_PROMPTS],
+      quickPromptsMigratedToV3: true,
       customPotSpecs: [],
       aiProfiles: JSON.parse(JSON.stringify(DEFAULT_AI_PROFILES)),
       activeAiProfileId: 'prof_gemini',
@@ -618,6 +620,7 @@
         activeNurseryId: appState.activeNurseryId,
         nurseries: appState.nurseries,
         quickPrompts: appState.quickPrompts,
+        quickPromptsMigratedToV3: !!appState.quickPromptsMigratedToV3,
         aiProfiles: appState.aiProfiles,
         activeAiProfileId: appState.activeAiProfileId,
         aiQaHistory: appState.aiQaHistory.slice(0, 30)
@@ -646,6 +649,26 @@
       return merged;
     }
 
+    function normalizeRecordsList(list) {
+      if (!Array.isArray(list)) return [];
+      return list.map((r, i) => ({
+        ...r,
+        id: (r && r.id !== undefined && r.id !== null && String(r.id).trim() !== '')
+          ? String(r.id)
+          : ('rec_legacy_' + i + '_' + Date.now())
+      }));
+    }
+
+    function normalizeIssuesList(list) {
+      if (!Array.isArray(list)) return [];
+      return list.map((it, i) => ({
+        ...it,
+        id: (it && it.id !== undefined && it.id !== null && String(it.id).trim() !== '')
+          ? String(it.id)
+          : ('iss_legacy_' + i + '_' + Date.now())
+      }));
+    }
+
     function applyLoadedPayload(p) {
       if (!p || typeof p !== 'object') return;
       if (Array.isArray(p.nurseries) && p.nurseries.length) {
@@ -655,8 +678,8 @@
           categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(n.categoryLabels || {}) },
           dictionaries: normalizeDicts(n.dictionaries),
           plantsDb: Array.isArray(n.plantsDb) ? n.plantsDb : JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
-          records: Array.isArray(n.records) ? n.records : [],
-          issues: Array.isArray(n.issues) ? n.issues : [],
+          records: normalizeRecordsList(n.records),
+          issues: normalizeIssuesList(n.issues),
           customPotSpecs: Array.isArray(n.customPotSpecs) ? n.customPotSpecs : [],
           aiPlanHistory: Array.isArray(n.aiPlanHistory) ? n.aiPlanHistory : []
         }));
@@ -668,19 +691,20 @@
           categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(p.categoryLabels || {}) },
           dictionaries: normalizeDicts(p.dictionaries),
           plantsDb: Array.isArray(p.plantsDb) ? p.plantsDb : JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
-          records: Array.isArray(p.records) ? p.records : [],
-          issues: Array.isArray(p.issues) ? p.issues : [],
+          records: normalizeRecordsList(p.records),
+          issues: normalizeIssuesList(p.issues),
           customPotSpecs: Array.isArray(p.customPotSpecs) ? p.customPotSpecs : [],
           aiPlanHistory: Array.isArray(p.aiPlanHistory) ? p.aiPlanHistory : []
         };
         appState.nurseries = [legacy, createNurseryData('farm_2', '二号苗圃', false)];
         loadNurseryIntoState('farm_1');
       }
-      if (Array.isArray(p.quickPrompts)) {
-        const isOldDefaults = p.quickPrompts.length === LEGACY_DEFAULT_QUICK_PROMPTS.length &&
-          p.quickPrompts.every((v, i) => v === LEGACY_DEFAULT_QUICK_PROMPTS[i]);
-        appState.quickPrompts = isOldDefaults ? [...DEFAULT_QUICK_PROMPTS] : p.quickPrompts;
+      if (p.quickPromptsMigratedToV3 && Array.isArray(p.quickPrompts)) {
+        appState.quickPrompts = p.quickPrompts;
+      } else {
+        appState.quickPrompts = [...DEFAULT_QUICK_PROMPTS];
       }
+      appState.quickPromptsMigratedToV3 = true;
       if (Array.isArray(p.aiProfiles) && p.aiProfiles.length) appState.aiProfiles = p.aiProfiles;
       if (p.activeAiProfileId) appState.activeAiProfileId = p.activeAiProfileId;
       if (Array.isArray(p.aiQaHistory)) appState.aiQaHistory = p.aiQaHistory;
@@ -689,7 +713,12 @@
     async function loadState() {
       try {
         const idbData = await IDBHelper.get(STORAGE_KEY);
-        if (idbData) { applyLoadedPayload(idbData); return; }
+        if (idbData) {
+          const needSave = !idbData.quickPromptsMigratedToV3;
+          applyLoadedPayload(idbData);
+          if (needSave) saveState();
+          return;
+        }
       } catch (e) {}
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
@@ -777,7 +806,7 @@
       const nameEl = document.getElementById('header-farm-name');
       if (nameEl) nameEl.textContent = appState.farmName;
       const el = document.getElementById('header-meta');
-      if (el) el.textContent = `${dateStr} · 共 ${appState.nurseries.length} 个独立苗圃 · 点击切换`;
+      if (el) el.textContent = `${dateStr} · 共 ${appState.nurseries.length} 个独立苗圃 · ${APP_BUILD_VERSION}`;
     }
 
     function openNurserySwitchModal() {
@@ -1274,16 +1303,16 @@
         </div>
         <div class="p-3 space-y-3">
           ${list.length ? list.map(r => `
-            <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2">
+            <div onclick="openEditRecordModal('${escapeHtml(r.id)}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2 cursor-pointer active:bg-slate-50/70 transition-colors">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="px-2.5 py-0.5 rounded-lg text-xs font-bold border ${TYPE_BADGE[r.type] || 'bg-slate-100 text-slate-700 border-slate-200'}">${escapeHtml(r.type)}</span>
                   <span class="text-sm font-bold text-slate-900">${escapeHtml(r.area || '未选区域')}</span>
                   ${r.plant ? `<span class="px-2 py-0.5 rounded-md bg-agri-50 text-agri-800 text-[11px] font-bold">🌿 ${escapeHtml(r.plant)}</span>` : ''}
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button onclick="openEditRecordModal('${r.id}')" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-agri-50 hover:text-agri-800 text-[11px] font-bold">✏️ 编辑</button>
-                  <button onclick="deleteRecord('${r.id}')" class="text-slate-300 hover:text-rose-500 text-xs px-1">🗑️</button>
+                <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                  <button type="button" onclick="openEditRecordModal('${escapeHtml(r.id)}')" class="px-2.5 py-1 rounded-lg bg-agri-50 text-agri-800 border border-agri-200 text-[11px] font-bold active:bg-agri-100">✏️ 编辑</button>
+                  <button type="button" onclick="deleteRecord('${escapeHtml(r.id)}')" class="text-slate-300 hover:text-rose-500 text-xs px-1.5 py-1">🗑️</button>
                 </div>
               </div>
 
@@ -1358,7 +1387,7 @@
             text: '确认删除',
             className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
             onClick: () => {
-              appState.records = appState.records.filter(r => r.id !== id);
+              appState.records = appState.records.filter(r => String(r.id) !== String(id));
               saveState(); renderCurrentTab(); showToast('已删除记录');
             }
           },
@@ -1436,9 +1465,15 @@
       renderRecordModal(isFirstOpen);
     }
 
+    function normalizeDatetimeInput(val) {
+      if (!val) return nowLocalISO();
+      const s = String(val).trim().replace(' ', 'T');
+      return s.length >= 16 ? s.slice(0, 16) : nowLocalISO();
+    }
+
     function openEditRecordModal(id) {
-      const rec = appState.records.find(r => r.id === id);
-      if (!rec) return;
+      const rec = appState.records.find(r => String(r.id) === String(id));
+      if (!rec) { showToast('未找到该农事记录', 'error'); return; }
       manageCustomPotMode = false;
       const defaultKind = rec.type === '施肥' ? 'fertilizers' : 'pesticides';
       const tankSize = Number(rec.tankSize) || 200;
@@ -1481,7 +1516,7 @@
       recForm = {
         editingId: rec.id,
         type: rec.type || '打药',
-        datetime: rec.datetime || nowLocalISO(),
+        datetime: normalizeDatetimeInput(rec.datetime),
         area: rec.area || (appState.dictionaries.areas[0] || ''),
         plant: rec.plant || '',
         targetMode: inferredMode,
@@ -2033,7 +2068,7 @@
     function saveRecordForm() {
       const s = recForm;
       const isEdit = !!s.editingId;
-      const editIdx = isEdit ? appState.records.findIndex(r => r.id === s.editingId) : -1;
+      const editIdx = isEdit ? appState.records.findIndex(r => String(r.id) === String(s.editingId)) : -1;
       const oldRec = editIdx >= 0 ? appState.records[editIdx] : null;
       let hadChem = false;
       if (oldRec && ['打药', '施肥', '灌根'].includes(oldRec.type) && Array.isArray(oldRec.items) && oldRec.items.length) {
@@ -2118,16 +2153,16 @@
         </div>
         <div class="p-3 space-y-3">
           ${list.length ? list.map(i => `
-            <div class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2.5">
+            <div onclick="openEditIssueModal('${escapeHtml(i.id)}')" class="bg-white rounded-2xl p-3.5 border border-slate-200 shadow-sm space-y-2.5 cursor-pointer active:bg-slate-50/70 transition-colors">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="px-2 py-0.5 rounded-lg text-[11px] font-bold border ${statusStyle[i.status] || ''}">${escapeHtml(i.status)}</span>
                   <span class="text-sm font-bold text-slate-900">${escapeHtml(i.area)}</span>
                   ${i.plant ? `<span class="px-2 py-0.5 rounded-md bg-agri-50 text-agri-800 text-[11px] font-bold">🌿 ${escapeHtml(i.plant)}</span>` : ''}
                 </div>
-                <div class="flex items-center gap-1 shrink-0">
-                  <button onclick="openEditIssueModal('${i.id}')" class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 hover:bg-rose-50 hover:text-rose-700 text-[11px] font-bold">✏️ 编辑</button>
-                  <button onclick="deleteIssue('${i.id}')" class="text-slate-300 hover:text-rose-500 text-xs px-1">🗑️</button>
+                <div class="flex items-center gap-1 shrink-0" onclick="event.stopPropagation()">
+                  <button type="button" onclick="openEditIssueModal('${escapeHtml(i.id)}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold active:bg-rose-100">✏️ 编辑</button>
+                  <button type="button" onclick="deleteIssue('${escapeHtml(i.id)}')" class="text-slate-300 hover:text-rose-500 text-xs px-1.5 py-1">🗑️</button>
                 </div>
               </div>
 
@@ -2142,16 +2177,16 @@
               ${i.description ? `<p class="text-xs text-slate-700 leading-relaxed">${escapeHtml(i.description)}</p>` : ''}
 
               ${(i.photos || []).length ? `
-                <div class="grid grid-cols-3 gap-2">
+                <div class="grid grid-cols-3 gap-2" onclick="event.stopPropagation()">
                   ${i.photos.map(src => `<img src="${src}" onclick="openLightbox('${src}')" class="w-full h-24 object-cover rounded-xl border border-slate-200 cursor-pointer" />`).join('')}
                 </div>
               ` : ''}
 
               <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
                 <span class="text-slate-400">🕒 ${(i.datetime || '').replace('T', ' ')}</span>
-                <div class="flex items-center gap-1.5">
-                  <button onclick="cycleIssueStatus('${i.id}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">改状态</button>
-                  <button onclick="jumpIssueToSpray('${i.id}')" class="px-2.5 py-1 rounded-lg bg-agri-700 text-white font-bold">去打药/处理 →</button>
+                <div class="flex items-center gap-1.5" onclick="event.stopPropagation()">
+                  <button type="button" onclick="cycleIssueStatus('${escapeHtml(i.id)}')" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 font-bold">改状态</button>
+                  <button type="button" onclick="jumpIssueToSpray('${escapeHtml(i.id)}')" class="px-2.5 py-1 rounded-lg bg-agri-700 text-white font-bold">去打药/处理 →</button>
                 </div>
               </div>
             </div>
@@ -2170,7 +2205,7 @@
 
     function cycleIssueStatus(id) {
       const order = ['待处理', '处理中', '已处理'];
-      const iss = appState.issues.find(x => x.id === id);
+      const iss = appState.issues.find(x => String(x.id) === String(id));
       if (!iss) return;
       iss.status = order[(order.indexOf(iss.status) + 1) % order.length];
       saveState(); updateNavUI(); renderCurrentTab();
@@ -2186,7 +2221,7 @@
             text: '确认删除',
             className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
             onClick: () => {
-              appState.issues = appState.issues.filter(x => x.id !== id);
+              appState.issues = appState.issues.filter(x => String(x.id) !== String(id));
               saveState(); updateNavUI(); renderCurrentTab(); showToast('已删除问题');
             }
           },
@@ -2196,7 +2231,7 @@
     }
 
     function jumpIssueToSpray(id) {
-      const iss = appState.issues.find(x => x.id === id);
+      const iss = appState.issues.find(x => String(x.id) === String(id));
       if (!iss) return;
       const prefill = {
         type: '打药',
@@ -2238,11 +2273,11 @@
     }
 
     function openEditIssueModal(id) {
-      const iss = appState.issues.find(x => x.id === id);
-      if (!iss) return;
+      const iss = appState.issues.find(x => String(x.id) === String(id));
+      if (!iss) { showToast('未找到该巡查问题', 'error'); return; }
       issueForm = {
-        editingId: iss.id,
-        datetime: iss.datetime || nowLocalISO(),
+        editingId: String(iss.id),
+        datetime: normalizeDatetimeInput(iss.datetime),
         area: iss.area || (appState.dictionaries.areas[0] || ''),
         plant: iss.plant || '',
         issueCategory: iss.issueCategory || '',
@@ -2399,7 +2434,7 @@
 
     function saveIssueForm() {
       const s = issueForm;
-      const editIdx = s.editingId ? appState.issues.findIndex(x => x.id === s.editingId) : -1;
+      const editIdx = s.editingId ? appState.issues.findIndex(x => String(x.id) === String(s.editingId)) : -1;
       const entry = {
         id: editIdx >= 0 ? appState.issues[editIdx].id : ('iss_' + Date.now()),
         datetime: s.datetime || nowLocalISO(),
@@ -2684,8 +2719,8 @@
             <div class="flex flex-wrap gap-1.5">
               ${appState.quickPrompts.length ? appState.quickPrompts.map((q, idx) => `
                 <div class="inline-flex items-center bg-slate-50 border border-slate-200 rounded-full overflow-hidden max-w-full">
-                  <button onclick="aiPromptDraft='${escapeHtml(q)}'; document.getElementById('ai-qa-input').value=aiPromptDraft;" class="px-2.5 py-1 text-[11px] font-semibold text-slate-700 truncate">${escapeHtml(q)}</button>
-                  <button onclick="deleteQuickPrompt(${idx})" class="px-1.5 py-1 text-[10px] text-slate-400 hover:text-rose-600 border-l border-slate-200">✕</button>
+                  <button type="button" onclick="applyQuickPrompt(${idx})" class="px-2.5 py-1 text-[11px] font-semibold text-slate-700 truncate">${escapeHtml(q)}</button>
+                  <button type="button" onclick="deleteQuickPrompt(${idx})" class="px-1.5 py-1 text-[10px] text-slate-400 hover:text-rose-600 border-l border-slate-200">✕</button>
                 </div>
               `).join('') : `<span class="text-[11px] text-slate-400">暂无快捷提问，点右上角「+ 自定义」添加</span>`}
             </div>
@@ -2733,7 +2768,7 @@
               <div class="bg-agri-50/60 rounded-xl p-3 text-slate-700 whitespace-pre-wrap leading-relaxed border border-agri-100">${escapeHtml(item.answer)}</div>
               <div class="text-[10px] text-slate-400 text-right">来源：${escapeHtml(item.source)}</div>
             </div>
-          `).join('') || `<div class="text-center py-8 text-xs text-slate-400">上传病叶/虫害照片并提问，AI 将结合 200L/140L 药桶直接解答</div>`}
+          `).join('') || `<div class="text-center py-8 text-xs text-slate-400">上传病叶/虫害照片并提问，AI 将按 20L 等指定药桶直接解答</div>`}
         </div>
       `;
     }
@@ -2795,6 +2830,13 @@
       });
     }
 
+    function applyQuickPrompt(idx) {
+      const q = appState.quickPrompts[idx] || '';
+      aiPromptDraft = q;
+      const inp = document.getElementById('ai-qa-input');
+      if (inp) inp.value = q;
+    }
+
     function deleteQuickPrompt(idx) {
       appState.quickPrompts.splice(idx, 1);
       saveState(); renderCurrentTab(); showToast('已删除快捷提问');
@@ -2808,11 +2850,11 @@
     }
 
     async function submitAiQa() {
-      const q = (aiPromptDraft || '').trim() || (aiPendingImage ? '请看图诊断植物问题并给出200L和140L药桶防治用药建议' : '');
+      const q = (aiPromptDraft || '').trim() || (aiPendingImage ? '看图诊断是什么病虫害，并给出推荐方案（20L）' : '');
       if (!q) { showToast('请输入问题或先选择一张照片', 'error'); return; }
       aiLoading = true; renderCurrentTab();
       const invNames = appState.dictionaries.pesticides.filter(p => p.qty > 0 || p.remainder > 0).map(p => p.name).slice(0, 15).join('、');
-      const fullPrompt = `你是专业苗圃植保专家。请直接、简明地回答用户的具体问题（不要附带无关的全局工作计划）。如果涉及用药，请优先从库存（${invNames || '常规药剂'}）推荐，并附上200L药桶和140L药桶的具体ml或g用量。\n用户问题：${q}`;
+      const fullPrompt = `你是专业苗圃植保专家。请直接、简明地回答用户的具体问题（不要附带无关的全局工作计划）。如果涉及用药，请优先从库存（${invNames || '常规药剂'}）推荐，并严格按用户要求的兑水量（如20L）给出具体ml或g用量；若用户未指定兑水量，则提供20L、140L、200L参考用量。\n用户问题：${q}`;
       let answer = '', source = '';
       const activeProf = getActiveAiProfile();
       try {
@@ -2822,7 +2864,7 @@
         const diag = diagnoseAiError(e, activeProf, !!aiPendingImage);
         if (e.message === 'NO_KEY') {
           source = '本地植保知识兜底 (未填写 API Key)';
-          answer = `提示：尚未配置 API Key，已给出本地通用参考。\n\n【常用排查与 200L / 140L 用药参考】\n1. 若为刺吸虫害(蓟马/介壳虫/粉虱)：推荐 22.4%螺虫乙酯(3000倍) → 200L需 66.7ml，140L需 46.7ml。\n2. 若为叶斑/炭疽病害：推荐 10%苯醚甲环唑(1500倍) → 200L需 133.3g，140L需 93.3g。\n3. 若为红蜘蛛：推荐 43%联苯肼酯(2000倍) → 200L需 100ml，140L需 70ml。`;
+          answer = `提示：尚未配置 API Key，已给出本地通用参考。\n\n【常用排查与 20L / 140L / 200L 用药参考】\n1. 若为刺吸虫害(蓟马/介壳虫/粉虱)：推荐 22.4%螺虫乙酯(3000倍) → 20L需 6.7ml（140L需 46.7ml / 200L需 66.7ml）。\n2. 若为叶斑/炭疽病害：推荐 10%苯醚甲环唑(1500倍) → 20L需 13.3g（140L需 93.3g / 200L需 133.3g）。\n3. 若为红蜘蛛：推荐 43%联苯肼酯(2000倍) → 20L需 10ml（140L需 70ml / 200L需 100ml）。`;
         } else {
           showToast('AI 调用失败，请查看卡片内的具体报错原因', 'error');
           source = `⚠️ 调用失败 (${activeProf?.name || '当前模型'})`;
@@ -3918,10 +3960,10 @@
       let addN = 0, addR = 0, addI = 0, addP = 0;
 
       const mergeIntoNursery = (target, src) => {
-        const rIds = new Set((target.records || []).map(r => r.id));
-        (src.records || []).forEach(r => { if (!rIds.has(r.id)) { target.records.push(r); rIds.add(r.id); addR++; } });
-        const iIds = new Set((target.issues || []).map(i => i.id));
-        (src.issues || []).forEach(i => { if (!iIds.has(i.id)) { target.issues.push(i); iIds.add(i.id); addI++; } });
+        const rIds = new Set((target.records || []).map(r => String(r.id)));
+        normalizeRecordsList(src.records || []).forEach(r => { if (!rIds.has(String(r.id))) { target.records.push(r); rIds.add(String(r.id)); addR++; } });
+        const iIds = new Set((target.issues || []).map(i => String(i.id)));
+        normalizeIssuesList(src.issues || []).forEach(i => { if (!iIds.has(String(i.id))) { target.issues.push(i); iIds.add(String(i.id)); addI++; } });
         const pNames = new Set((target.plantsDb || []).map(x => x.name));
         (src.plantsDb || []).forEach(x => {
           if (!pNames.has(x.name)) {
