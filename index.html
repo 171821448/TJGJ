@@ -262,7 +262,7 @@
     const DEFAULT_PRUNE_TYPES = ['修剪老叶/黄叶', '剪除病叶/枯尖', '疏叶通风透光', '打顶/控型修剪', '换盆/缓苗修叶'];
     const DEFAULT_PRUNE_DISINFECT = ['工具酒精消毒', '切口涂多菌灵', '剪后喷保护杀菌剂', '未特殊处理'];
 
-    const APP_BUILD_VERSION = 'v3.0';
+    const APP_BUILD_VERSION = 'v4.0';
     const DEFAULT_QUICK_PROMPTS = [
       '看图诊断是什么病虫害，并给出推荐方案（20L）'
     ];
@@ -523,19 +523,105 @@
     /*************************************************************************
      * 2. 全局状态、多苗圃数据隔离与持久化
      *************************************************************************/
+    function toInvBaseAmount(amount, usedUnit, invUnit) {
+      const v = Number(amount) || 0;
+      if (v <= 0) return 0;
+      if (usedUnit === 'kg' && invUnit === 'g') return v * 1000;
+      if (usedUnit === 'L' && invUnit === 'ml') return v * 1000;
+      return v;
+    }
+
+    function formatInvBrief(baseAmount, item) {
+      const spec = Math.max(1, Number(item?.spec) || 500);
+      const unit = item?.unit || 'ml';
+      const packUnit = item?.packUnit || '瓶';
+      const val = Math.max(0, Number((Number(baseAmount) || 0).toFixed(1)));
+      const packs = Math.floor(val / spec);
+      const rem = Number((val - packs * spec).toFixed(1));
+      if (packs > 0 && rem > 0) return `${packs}${packUnit}+${fmtNum(rem)}${unit}`;
+      if (packs > 0) return `${packs}${packUnit}`;
+      if (rem > 0) return `${fmtNum(rem)}${unit}`;
+      return `0${packUnit}`;
+    }
+
+    function computeRecordUsageMap(records, dictionaries) {
+      const map = {};
+      const invLookup = {};
+      ['pesticides', 'fertilizers'].forEach(kind => {
+        (dictionaries?.[kind] || []).forEach(it => {
+          if (it && it.name) invLookup[`${kind}::${it.name}`] = it;
+        });
+      });
+      (records || []).forEach(r => {
+        (r.items || []).forEach(it => {
+          if (!it || !it.name) return;
+          const kind = it.kind || (r.type === '施肥' ? 'fertilizers' : 'pesticides');
+          const key = `${kind}::${it.name}`;
+          const inv = invLookup[key];
+          const baseUnit = inv?.unit || (it.unit === 'kg' ? 'g' : it.unit === 'L' ? 'ml' : (it.unit || 'ml'));
+          const delta = toInvBaseAmount(it.amount, it.unit, baseUnit);
+          map[key] = Number(((map[key] || 0) + delta).toFixed(1));
+        });
+      });
+      return map;
+    }
+
+    function syncInventoryWithUsage(dictionaries, records) {
+      if (!dictionaries) return;
+      const usageMap = computeRecordUsageMap(records || [], dictionaries);
+      ['pesticides', 'fertilizers'].forEach(kind => {
+        const list = dictionaries[kind];
+        if (!Array.isArray(list)) return;
+        list.forEach(item => {
+          const spec = Math.max(1, Number(item.spec) || 500);
+          item.spec = spec;
+          item.unit = item.unit || (kind === 'fertilizers' ? 'g' : 'ml');
+          item.packUnit = item.packUnit || (kind === 'fertilizers' ? '袋' : '瓶');
+          const key = `${kind}::${item.name}`;
+          const usedBase = Number((usageMap[key] || 0).toFixed(1));
+          // 若旧数据尚未记录 totalBase，按当前余量 + 历史统计已用量迁移初始化，保证升级后库存与总量一致
+          if (item.totalBase === undefined || item.totalBase === null || Number.isNaN(Number(item.totalBase))) {
+            const legacyRem = Math.max(0, Number(item.qty) || 0) * spec + Math.max(0, Number(item.remainder) || 0);
+            item.totalBase = Number((legacyRem + usedBase).toFixed(1));
+          } else {
+            item.totalBase = Math.max(0, Number(Number(item.totalBase).toFixed(1)));
+          }
+          if (!Array.isArray(item.stockInLogs)) item.stockInLogs = [];
+          item.usedBase = usedBase;
+          const diff = Number((item.totalBase - usedBase).toFixed(1));
+          item.overusedBase = diff < 0 ? Number(Math.abs(diff).toFixed(1)) : 0;
+          const remBase = Math.max(0, diff);
+          item.qty = Math.floor(remBase / spec);
+          item.remainder = Number((remBase - item.qty * spec).toFixed(1));
+        });
+      });
+    }
+
+    function syncCurrentInventory() {
+      syncInventoryWithUsage(appState.dictionaries, appState.records);
+    }
+
     function createNurseryData(id, name, withDemoData = false) {
       const dicts = JSON.parse(JSON.stringify(DEFAULT_DICTIONARIES));
-      if (!withDemoData) {
-        dicts.pesticides.forEach(p => { p.qty = 0; p.remainder = 0; });
-        dicts.fertilizers.forEach(f => { f.qty = 0; f.remainder = 0; });
-      }
+      ['pesticides', 'fertilizers'].forEach(kind => {
+        dicts[kind].forEach(it => {
+          if (!withDemoData) {
+            it.qty = 0; it.remainder = 0; it.totalBase = 0;
+          } else {
+            it.totalBase = Number(((Number(it.qty) || 0) * (Number(it.spec) || 500) + (Number(it.remainder) || 0)).toFixed(1));
+          }
+          it.stockInLogs = [];
+        });
+      });
+      const records = withDemoData ? JSON.parse(JSON.stringify(DEFAULT_RECORDS)) : [];
+      syncInventoryWithUsage(dicts, records);
       return {
         id,
         name,
         categoryLabels: { ...DEFAULT_CATEGORY_LABELS },
         dictionaries: dicts,
         plantsDb: JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
-        records: withDemoData ? JSON.parse(JSON.stringify(DEFAULT_RECORDS)) : [],
+        records,
         issues: withDemoData ? JSON.parse(JSON.stringify(DEFAULT_ISSUES)) : [],
         customPotSpecs: [],
         aiPlanHistory: []
@@ -571,6 +657,7 @@
       issues: JSON.parse(JSON.stringify(DEFAULT_ISSUES)),
       quickPrompts: [...DEFAULT_QUICK_PROMPTS],
       quickPromptsMigratedToV3: true,
+      invTotalMigratedToV4: true,
       customPotSpecs: [],
       aiProfiles: JSON.parse(JSON.stringify(DEFAULT_AI_PROFILES)),
       activeAiProfileId: 'prof_gemini',
@@ -611,6 +698,7 @@
       appState.statsExpandedGroups = {};
       appState.statsGroupLimits = {};
       appState.statsUsageExpanded = false;
+      syncCurrentInventory();
     }
 
     function getPersistPayload() {
@@ -621,6 +709,7 @@
         nurseries: appState.nurseries,
         quickPrompts: appState.quickPrompts,
         quickPromptsMigratedToV3: !!appState.quickPromptsMigratedToV3,
+        invTotalMigratedToV4: true,
         aiProfiles: appState.aiProfiles,
         activeAiProfileId: appState.activeAiProfileId,
         aiQaHistory: appState.aiQaHistory.slice(0, 30)
@@ -629,15 +718,20 @@
 
     function normalizeInvList(list) {
       return (list || []).map(x => {
-        if (typeof x === 'string') return { name: x, spec: 500, unit: 'ml', packUnit: '瓶', qty: 0, remainder: 0 };
-        return {
+        if (typeof x === 'string') return { name: x, spec: 500, unit: 'ml', packUnit: '瓶', qty: 0, remainder: 0, totalBase: 0, stockInLogs: [] };
+        const obj = {
           name: x.name || '',
-          spec: Number(x.spec) || 500,
+          spec: Math.max(1, Number(x.spec) || 500),
           unit: x.unit || 'ml',
           packUnit: x.packUnit || '瓶',
           qty: Math.max(0, Number(x.qty) || 0),
-          remainder: Math.max(0, Number(x.remainder) || 0)
+          remainder: Math.max(0, Number(x.remainder) || 0),
+          stockInLogs: Array.isArray(x.stockInLogs) ? x.stockInLogs : []
         };
+        if (x.totalBase !== undefined && x.totalBase !== null && !Number.isNaN(Number(x.totalBase))) {
+          obj.totalBase = Math.max(0, Number(Number(x.totalBase).toFixed(1)));
+        }
+        return obj;
       });
     }
 
@@ -672,26 +766,34 @@
     function applyLoadedPayload(p) {
       if (!p || typeof p !== 'object') return;
       if (Array.isArray(p.nurseries) && p.nurseries.length) {
-        appState.nurseries = p.nurseries.map((n, idx) => ({
-          id: n.id || ('farm_' + (idx + 1)),
-          name: n.name || ('苗圃' + (idx + 1)),
-          categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(n.categoryLabels || {}) },
-          dictionaries: normalizeDicts(n.dictionaries),
-          plantsDb: Array.isArray(n.plantsDb) ? n.plantsDb : JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
-          records: normalizeRecordsList(n.records),
-          issues: normalizeIssuesList(n.issues),
-          customPotSpecs: Array.isArray(n.customPotSpecs) ? n.customPotSpecs : [],
-          aiPlanHistory: Array.isArray(n.aiPlanHistory) ? n.aiPlanHistory : []
-        }));
+        appState.nurseries = p.nurseries.map((n, idx) => {
+          const dicts = normalizeDicts(n.dictionaries);
+          const recs = normalizeRecordsList(n.records);
+          syncInventoryWithUsage(dicts, recs);
+          return {
+            id: n.id || ('farm_' + (idx + 1)),
+            name: n.name || ('苗圃' + (idx + 1)),
+            categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(n.categoryLabels || {}) },
+            dictionaries: dicts,
+            plantsDb: Array.isArray(n.plantsDb) ? n.plantsDb : JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
+            records: recs,
+            issues: normalizeIssuesList(n.issues),
+            customPotSpecs: Array.isArray(n.customPotSpecs) ? n.customPotSpecs : [],
+            aiPlanHistory: Array.isArray(n.aiPlanHistory) ? n.aiPlanHistory : []
+          };
+        });
         loadNurseryIntoState(p.activeNurseryId || appState.nurseries[0].id);
       } else {
+        const dicts = normalizeDicts(p.dictionaries);
+        const recs = normalizeRecordsList(p.records);
+        syncInventoryWithUsage(dicts, recs);
         const legacy = {
           id: 'farm_1',
           name: p.farmName || '广州苗圃',
           categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(p.categoryLabels || {}) },
-          dictionaries: normalizeDicts(p.dictionaries),
+          dictionaries: dicts,
           plantsDb: Array.isArray(p.plantsDb) ? p.plantsDb : JSON.parse(JSON.stringify(DEFAULT_PLANTS_DB)),
-          records: normalizeRecordsList(p.records),
+          records: recs,
           issues: normalizeIssuesList(p.issues),
           customPotSpecs: Array.isArray(p.customPotSpecs) ? p.customPotSpecs : [],
           aiPlanHistory: Array.isArray(p.aiPlanHistory) ? p.aiPlanHistory : []
@@ -714,7 +816,7 @@
       try {
         const idbData = await IDBHelper.get(STORAGE_KEY);
         if (idbData) {
-          const needSave = !idbData.quickPromptsMigratedToV3;
+          const needSave = !idbData.quickPromptsMigratedToV3 || !idbData.invTotalMigratedToV4;
           applyLoadedPayload(idbData);
           if (needSave) saveState();
           return;
@@ -1005,6 +1107,7 @@
      * 5. 右上角植物库（含联网自动同步填充 + 200L/140L 用药换算 + 同步删除）
      *************************************************************************/
     let selectedPlantId = null;
+    let plantUpdatingId = null;
 
     function openPlantLibrary() {
       selectedPlantId = null;
@@ -1028,13 +1131,18 @@
         if (!p) { selectedPlantId = null; renderPlantLibrary(); return; }
         const relRecs = appState.records.filter(r => r.plant === p.name).slice(0, 5);
         const relIss = appState.issues.filter(i => i.plant === p.name).slice(0, 5);
+        const isUpdating = plantUpdatingId === p.id;
+        const aiTarget = resolveAiProfileForOnlineUpdate();
+        const env = p.envParams || null;
+        const sp = p.seasonalPlan || null;
+        const pitfalls = Array.isArray(p.pitfalls) ? p.pitfalls.filter(Boolean) : [];
         ov.innerHTML = `
           <div class="bg-gradient-to-r from-agri-800 to-agri-700 text-white px-4 safe-top pb-3 flex items-center justify-between shrink-0 shadow-sm">
             <div class="flex items-center gap-2 min-w-0">
               <button onclick="selectedPlantId=null; renderPlantLibrary();" class="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center font-bold shrink-0">←</button>
               <div class="min-w-0">
                 <h2 class="text-base font-bold truncate">${escapeHtml(p.name)}</h2>
-                <p class="text-[11px] text-agri-100 truncate">${escapeHtml(p.latin || p.category)}</p>
+                <p class="text-[11px] text-agri-100 truncate">${escapeHtml(p.latin || p.category)}${p.family ? ` · ${escapeHtml(p.family)}` : ''}</p>
               </div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -1042,46 +1150,110 @@
               <button onclick="jumpToRecordFromPlant('${escapeHtml(p.name)}')" class="px-3 py-1.5 rounded-full bg-white text-agri-800 text-xs font-bold shadow-sm">+ 记农事</button>
             </div>
           </div>
-          <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2.5">
+          <div class="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+            <!-- AI 联网更新栏 -->
+            <div class="bg-gradient-to-r from-agri-50 to-emerald-50 rounded-2xl p-3 border border-agri-200 shadow-sm flex items-center justify-between gap-2.5">
+              <div class="min-w-0">
+                <div class="font-bold text-agri-900 flex items-center gap-1">
+                  <span>✨ AI 深度栽培方案</span>
+                  ${p.updatedAt ? `<span class="text-[10px] font-bold bg-agri-700 text-white px-1.5 py-0.5 rounded-full">已完善</span>` : `<span class="text-[10px] font-bold bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">简版</span>`}
+                </div>
+                <div class="text-[10px] text-slate-500 mt-0.5 truncate">
+                  ${p.updatedAt
+                    ? `上次更新：${escapeHtml(p.updatedAt)}${p.updatedBy ? ` (${escapeHtml(p.updatedBy)})` : ''}`
+                    : (aiTarget ? `将通过「${escapeHtml(aiTarget.name)}」生成全套生产管理方案` : '请先在「管理 → AI模型」填入 Gemini Key')}
+                </div>
+              </div>
+              <button type="button" id="plant-detail-update-btn" onclick="onlineUpdatePlantDetail('${p.id}')" ${isUpdating ? 'disabled' : ''} class="shrink-0 px-3 py-2 rounded-xl bg-agri-700 hover:bg-agri-800 active:scale-95 text-white font-bold text-xs shadow-sm disabled:opacity-60">
+                ${isUpdating ? '⏳ 更新中...' : '✨ 联网更新'}
+              </button>
+            </div>
+
+            <!-- 基础档案 & 核心环境指标 -->
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
               <div class="flex flex-wrap gap-1.5">
                 <span class="px-2.5 py-0.5 rounded-full bg-agri-50 text-agri-800 font-bold border border-agri-200">${escapeHtml(p.category || '观叶类')}</span>
                 <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">${escapeHtml(p.mode || '常规栽培')}</span>
+                ${p.family ? `<span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">${escapeHtml(p.family)}</span>` : ''}
               </div>
-              <div><div class="text-[11px] font-bold text-slate-400">☀️ 生长习性</div><p class="text-slate-700 mt-0.5 leading-relaxed">${escapeHtml(p.habit || '暂无记录')}</p></div>
-              <div><div class="text-[11px] font-bold text-slate-400">🪴 推荐基质</div><p class="text-slate-700 mt-0.5">${escapeHtml(p.substrate || '疏松透气基质')}</p></div>
-              <div><div class="text-[11px] font-bold text-slate-400">🧪 肥料偏好</div><p class="text-slate-700 mt-0.5">${escapeHtml(p.fertilizer || '生长期薄施均衡肥')}</p></div>
+              ${env && (env.temp || env.light || env.humidity || env.phEc) ? `
+                <div class="grid grid-cols-2 gap-2">
+                  ${env.temp ? `<div class="bg-orange-50/70 border border-orange-200/80 rounded-xl p-2.5"><div class="text-[10px] font-bold text-orange-700">🌡️ 温度范围</div><div class="text-[11px] text-slate-800 font-semibold mt-0.5 leading-snug">${escapeHtml(env.temp)}</div></div>` : ''}
+                  ${env.light ? `<div class="bg-amber-50/70 border border-amber-200/80 rounded-xl p-2.5"><div class="text-[10px] font-bold text-amber-800">☀️ 光照与遮阴</div><div class="text-[11px] text-slate-800 font-semibold mt-0.5 leading-snug">${escapeHtml(env.light)}</div></div>` : ''}
+                  ${env.humidity ? `<div class="bg-sky-50/70 border border-sky-200/80 rounded-xl p-2.5"><div class="text-[10px] font-bold text-sky-700">💧 湿度与通风</div><div class="text-[11px] text-slate-800 font-semibold mt-0.5 leading-snug">${escapeHtml(env.humidity)}</div></div>` : ''}
+                  ${env.phEc ? `<div class="bg-purple-50/70 border border-purple-200/80 rounded-xl p-2.5"><div class="text-[10px] font-bold text-purple-700">🧪 基质pH与EC</div><div class="text-[11px] text-slate-800 font-semibold mt-0.5 leading-snug">${escapeHtml(env.phEc)}</div></div>` : ''}
+                </div>
+              ` : ''}
+              <div><div class="text-[11px] font-bold text-slate-400">🌿 生长习性与节律</div><p class="text-slate-700 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(p.habit || '暂无记录')}</p></div>
+              <div><div class="text-[11px] font-bold text-slate-400">🪴 商业基质与换盆要点</div><p class="text-slate-700 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(p.substrate || '疏松透气基质')}</p></div>
             </div>
 
+            <!-- 精细化水肥与繁殖修剪 -->
+            <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-3">
+              <h3 class="font-bold text-slate-900">💧 水肥管理与繁殖修剪方案</h3>
+              ${p.watering ? `<div><div class="text-[11px] font-bold text-sky-700">💦 水分管理要点</div><p class="text-slate-700 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(p.watering)}</p></div>` : ''}
+              <div><div class="text-[11px] font-bold text-amber-800">🧪 施肥与营养方案</div><p class="text-slate-700 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(p.fertilizer || '生长期薄施均衡肥')}</p></div>
+              ${p.propagation ? `<div><div class="text-[11px] font-bold text-teal-700">✂️ 繁殖与修剪控型</div><p class="text-slate-700 mt-1 leading-relaxed whitespace-pre-wrap">${escapeHtml(p.propagation)}</p></div>` : ''}
+            </div>
+
+            <!-- 四季管理月历 -->
+            ${sp && (sp.spring || sp.summer || sp.autumn || sp.winter) ? `
+              <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2.5">
+                <h3 class="font-bold text-slate-900">📅 四季商业生产管理方案</h3>
+                <div class="space-y-2">
+                  ${sp.spring ? `<div class="bg-emerald-50/70 border border-emerald-200 rounded-xl p-2.5"><div class="text-[11px] font-bold text-emerald-800">🌱 春季 (3-5月)</div><p class="text-slate-700 mt-0.5 leading-relaxed">${escapeHtml(sp.spring)}</p></div>` : ''}
+                  ${sp.summer ? `<div class="bg-rose-50/60 border border-rose-200 rounded-xl p-2.5"><div class="text-[11px] font-bold text-rose-700">☀️ 夏季 (6-8月)</div><p class="text-slate-700 mt-0.5 leading-relaxed">${escapeHtml(sp.summer)}</p></div>` : ''}
+                  ${sp.autumn ? `<div class="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5"><div class="text-[11px] font-bold text-amber-800">🍂 秋季 (9-11月)</div><p class="text-slate-700 mt-0.5 leading-relaxed">${escapeHtml(sp.autumn)}</p></div>` : ''}
+                  ${sp.winter ? `<div class="bg-sky-50/70 border border-sky-200 rounded-xl p-2.5"><div class="text-[11px] font-bold text-sky-800">❄️ 冬季 (12-2月)</div><p class="text-slate-700 mt-0.5 leading-relaxed">${escapeHtml(sp.winter)}</p></div>` : ''}
+                </div>
+              </div>
+            ` : ''}
+
+            <!-- 病虫害与 200L / 140L / 20L 防治用药 -->
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2.5">
-              <h3 class="font-bold text-slate-800">🛡️ 主要病虫害与 200L / 140L 防治用药</h3>
+              <h3 class="font-bold text-slate-900">🛡️ 病虫害识别与 200L / 140L / 20L 轮换用药</h3>
               <div class="flex flex-wrap gap-1.5">
                 ${(p.diseases || []).map(d => `<span class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 font-semibold">病·${escapeHtml(d)}</span>`).join('')}
                 ${(p.pests || []).map(pe => `<span class="px-2 py-0.5 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 font-semibold">虫·${escapeHtml(pe)}</span>`).join('')}
               </div>
               ${(p.treatments || []).length ? `
-                <div class="space-y-2 pt-1">
+                <div class="space-y-2.5 pt-1">
                   ${p.treatments.map(t => {
-                    const r = Number(t.ratio) || 1500;
+                    const r = Math.max(10, Number(t.ratio) || 1500);
                     const u = t.unit || 'ml';
                     const d200 = fmtNum(200000 / r);
                     const d140 = fmtNum(140000 / r);
+                    const d20 = fmtNum(20000 / r);
                     return `
-                      <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200">
-                        <div class="flex items-center justify-between">
+                      <div class="bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-1.5">
+                        <div class="flex items-start justify-between gap-2">
                           <span class="font-bold text-slate-900">${escapeHtml(t.chem)}</span>
-                          <span class="text-[11px] text-agri-700 font-bold">${r}倍 · 防${escapeHtml(t.target)}</span>
+                          <span class="text-[11px] text-agri-700 font-bold shrink-0">${r}倍 · 防${escapeHtml(t.target)}</span>
                         </div>
-                        <div class="grid grid-cols-2 gap-2 mt-1.5 text-[11px]">
-                          <div class="bg-white rounded-lg px-2 py-1 border border-slate-200">200L桶：<b class="text-agri-800">${d200}${u}</b></div>
-                          <div class="bg-white rounded-lg px-2 py-1 border border-slate-200">140L桶：<b class="text-agri-800">${d140}${u}</b></div>
+                        ${t.symptom ? `<div class="text-[11px] text-slate-600"><span class="font-bold text-slate-500">识别：</span>${escapeHtml(t.symptom)}</div>` : ''}
+                        ${t.rotation ? `<div class="text-[11px] text-indigo-700"><span class="font-bold">轮换药剂：</span>${escapeHtml(t.rotation)}</div>` : ''}
+                        <div class="grid grid-cols-3 gap-1.5 pt-0.5 text-[11px]">
+                          <div class="bg-white rounded-lg px-2 py-1 border border-slate-200 text-center"><div class="text-[10px] text-slate-400">200L桶</div><b class="text-agri-800">${d200}${escapeHtml(u)}</b></div>
+                          <div class="bg-white rounded-lg px-2 py-1 border border-slate-200 text-center"><div class="text-[10px] text-slate-400">140L桶</div><b class="text-agri-800">${d140}${escapeHtml(u)}</b></div>
+                          <div class="bg-white rounded-lg px-2 py-1 border border-slate-200 text-center"><div class="text-[10px] text-slate-400">20L桶</div><b class="text-agri-800">${d20}${escapeHtml(u)}</b></div>
                         </div>
+                        ${t.method ? `<div class="text-[11px] text-slate-600 bg-white/80 rounded-lg px-2.5 py-1.5 border border-slate-200/70 leading-relaxed">📌 ${escapeHtml(t.method)}</div>` : ''}
                       </div>
                     `;
                   }).join('')}
                 </div>
-              ` : '<p class="text-slate-400">暂无具体用药方案</p>'}
+              ` : '<p class="text-slate-400">暂无具体用药方案，点击上方「✨ 联网更新」自动生成</p>'}
             </div>
+
+            <!-- 生产常见坑点与急救指南 -->
+            ${pitfalls.length ? `
+              <div class="bg-rose-50/50 rounded-2xl p-4 border border-rose-200 shadow-sm space-y-2">
+                <h3 class="font-bold text-rose-800">⚠️ 规模化生产避坑与急救指南</h3>
+                <ul class="space-y-1.5 text-slate-700 leading-relaxed">
+                  ${pitfalls.map((tip, i) => `<li class="flex items-start gap-1.5"><span class="font-black text-rose-600 shrink-0">${i + 1}.</span><span>${escapeHtml(tip)}</span></li>`).join('')}
+                </ul>
+              </div>
+            ` : ''}
 
             <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-2">
               <h3 class="font-bold text-slate-800">📌 「${escapeHtml(appState.farmName)}」近期关联动态</h3>
@@ -1178,6 +1350,161 @@
           { text: '取消' }
         ]
       });
+    }
+
+    function resolveAiProfileForOnlineUpdate() {
+      const active = getActiveAiProfile();
+      if (active && cleanApiKey(active.apiKey)) return active;
+      const geminiProf = appState.aiProfiles.find(x => x.provider === 'gemini' && cleanApiKey(x.apiKey));
+      if (geminiProf) return geminiProf;
+      const anyProf = appState.aiProfiles.find(x => cleanApiKey(x.apiKey));
+      return anyProf || null;
+    }
+
+    function parseLooseJsonObject(rawText) {
+      let cleaned = String(rawText || '').trim();
+      cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+      const first = cleaned.indexOf('{');
+      const last = cleaned.lastIndexOf('}');
+      if (first === -1 || last === -1 || last <= first) throw new Error('模型返回内容中未找到有效 JSON 数据');
+      return JSON.parse(cleaned.slice(first, last + 1));
+    }
+
+    async function onlineUpdatePlantDetail(plantId) {
+      const p = appState.plantsDb.find(x => x.id === plantId);
+      if (!p || plantUpdatingId) return;
+      const targetProf = resolveAiProfileForOnlineUpdate();
+      if (!targetProf) {
+        showDialog({
+          title: '请先配置 Gemini / AI API Key',
+          html: '联网更新植物完整管理方案需要连接 Gemini 或其他在线大模型。请前往「管理 → AI模型」填写并保存你的 API Key。',
+          buttons: [
+            {
+              text: '前往配置 AI 模型 →',
+              className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+              onClick: () => {
+                closePlantLibrary();
+                appState.settingsSubTab = 'ai';
+                switchTab('settings');
+              }
+            },
+            { text: '取消' }
+          ]
+        });
+        return;
+      }
+
+      plantUpdatingId = plantId;
+      renderPlantLibrary();
+      showToast(`正在调用「${targetProf.name}」生成完整植物方案...`, 'info');
+
+      const prompt = `你是资深商业苗圃园艺与植保专家。请为「${p.name}」（当前参考学名：${p.latin || '请补充'}）生成全面、专业、可直接用于规模化商业苗圃生产的植物档案与全年综合管理方案。
+严格只返回纯 JSON 对象（不要使用 markdown 代码块 \`\`\`，不要有任何前后解释文字），必须包含以下完整字段：
+{
+  "category": "植物分类（如观叶类/棕榈类/乔木观叶/木本观花等）",
+  "latin": "标准拉丁学名",
+  "family": "科属名称（如天南星科 龟背竹属）",
+  "mode": "推荐商业栽培模式（如遮阴网盆栽/陶粒水培/连栋大棚等）",
+  "envParams": {
+    "temp": "生长适温、高温极限、越冬安全最低温（具体℃数值）",
+    "light": "最适光照强度(Lux)与春秋冬/夏季遮阴率(%)",
+    "humidity": "适宜空气湿度(%)及通风控制要求",
+    "phEc": "适宜基质pH范围与水肥EC值范围(mS/cm)"
+  },
+  "habit": "全面生长习性、根系特点与生长节律（120~200字）",
+  "substrate": "商业化基质配比方案（具体比例）、排水透气要求、换盆时机与缓苗要点（100~160字）",
+  "watering": "精细化水分管理：干湿判断标准、季节浇水频率、水质要求、防积水沤根要点（100~150字）",
+  "fertilizer": "全年精细化水肥管理：薄肥勤施浓度/EC、生长期与越冬期N-P-K配方、有机液肥及钙镁铁等中微量元素补充（120~180字）",
+  "seasonalPlan": {
+    "spring": "春季(3-5月)换盆促长、水肥提浓与早期防虫病要点",
+    "summer": "夏季(6-8月)遮阴降温、防闷棚软腐与高发虫害防控要点",
+    "autumn": "秋季(9-11月)壮株控旺、增施磷钾与越冬准备要点",
+    "winter": "冬季(12-2月)防寒保温、控水停肥与清园消毒要点"
+  },
+  "propagation": "规模化繁殖方式（扦插/分株/组培炼苗等）与日常修剪控型、切口消毒方法（100~150字）",
+  "diseases": ["主要病害1", "主要病害2", "主要病害3", "主要病害4", "主要病害5"],
+  "pests": ["主要虫害1", "主要虫害2", "主要虫害3", "主要虫害4", "主要虫害5"],
+  "treatments": [
+    {
+      "target": "防治对象（具体病害或虫害）",
+      "symptom": "田间典型识别症状",
+      "chem": "首选推荐药剂（含有效成分浓度与剂型）",
+      "rotation": "建议轮换药剂（不同作用机理防抗性）",
+      "ratio": 1500,
+      "unit": "ml",
+      "method": "施药方法（叶面正反喷雾/灌根）、安全间隔与药害禁忌"
+    }
+  ],
+  "pitfalls": [
+    "规模化生产常见坑点与急救措施1（如药害禁忌/肥害焦边处理）",
+    "规模化生产常见坑点与急救措施2（如沤根烂茎急救流程）",
+    "规模化生产常见坑点与急救措施3（如低温冷害或强光日灼恢复）"
+  ]
+}
+要求：treatments 必须提供至少 6 套覆盖核心病害与虫害的方案；ratio 必须为纯数字稀释倍数（如 1000、1500、2000、3000）；unit 只能是 ml 或 g。`;
+
+      try {
+        const res = await callAiWithProfile(targetProf, { prompt, maxTokens: 4096, timeoutMs: 70000 });
+        const obj = parseLooseJsonObject(res.text);
+        if (obj.category) p.category = String(obj.category).trim();
+        if (obj.latin) p.latin = String(obj.latin).trim();
+        if (obj.family) p.family = String(obj.family).trim();
+        if (obj.mode) p.mode = String(obj.mode).trim();
+        if (obj.envParams && typeof obj.envParams === 'object') {
+          p.envParams = {
+            temp: String(obj.envParams.temp || '').trim(),
+            light: String(obj.envParams.light || '').trim(),
+            humidity: String(obj.envParams.humidity || '').trim(),
+            phEc: String(obj.envParams.phEc || '').trim()
+          };
+        }
+        if (obj.habit) p.habit = String(obj.habit).trim();
+        if (obj.substrate) p.substrate = String(obj.substrate).trim();
+        if (obj.watering) p.watering = String(obj.watering).trim();
+        if (obj.fertilizer) p.fertilizer = String(obj.fertilizer).trim();
+        if (obj.seasonalPlan && typeof obj.seasonalPlan === 'object') {
+          p.seasonalPlan = {
+            spring: String(obj.seasonalPlan.spring || '').trim(),
+            summer: String(obj.seasonalPlan.summer || '').trim(),
+            autumn: String(obj.seasonalPlan.autumn || '').trim(),
+            winter: String(obj.seasonalPlan.winter || '').trim()
+          };
+        }
+        if (obj.propagation) p.propagation = String(obj.propagation).trim();
+        if (Array.isArray(obj.diseases) && obj.diseases.length) p.diseases = obj.diseases.map(x => String(x).trim()).filter(Boolean);
+        if (Array.isArray(obj.pests) && obj.pests.length) p.pests = obj.pests.map(x => String(x).trim()).filter(Boolean);
+        if (Array.isArray(obj.treatments) && obj.treatments.length) {
+          p.treatments = obj.treatments
+            .filter(t => t && (t.chem || t.target))
+            .map(t => ({
+              target: String(t.target || '综合防治').trim(),
+              symptom: String(t.symptom || '').trim(),
+              chem: String(t.chem || '').trim(),
+              rotation: String(t.rotation || '').trim(),
+              ratio: Math.max(10, Number(String(t.ratio || '1500').replace(/[^0-9.]/g, '')) || 1500),
+              unit: String(t.unit || 'ml').trim() === 'g' ? 'g' : 'ml',
+              method: String(t.method || '').trim()
+            }));
+        }
+        if (Array.isArray(obj.pitfalls) && obj.pitfalls.length) p.pitfalls = obj.pitfalls.map(x => String(x).trim()).filter(Boolean);
+        p.updatedAt = nowLocalISO().replace('T', ' ');
+        p.updatedBy = targetProf.name;
+        saveState();
+        showToast(`已联网更新「${p.name}」完整档案与管理方案`);
+      } catch (e) {
+        const diag = diagnoseAiError(e, targetProf, false);
+        showDialog({
+          title: '联网更新失败',
+          html: `<div class="space-y-2 text-left">
+            <div><b>使用模型：</b>${escapeHtml(targetProf.name)} (<code>${escapeHtml(targetProf.model)}</code>)</div>
+            <div class="bg-rose-50 border border-rose-200 rounded-xl p-2.5 text-rose-900 whitespace-pre-wrap">${escapeHtml(diag)}</div>
+          </div>`,
+          buttons: [{ text: '我知道了', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-slate-800 text-white' }]
+        });
+      } finally {
+        plantUpdatingId = null;
+        if (selectedPlantId === plantId) renderPlantLibrary();
+      }
     }
 
     function openAddPlantModal() {
@@ -1296,10 +1623,13 @@
         .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
 
       container.innerHTML = `
-        <div class="sticky top-0 bg-slate-50/95 backdrop-blur px-3 py-2.5 border-b border-slate-200/70 z-10 flex gap-1.5 overflow-x-auto no-scrollbar">
-          ${filters.map(f => `
-            <button onclick="appState.recordFilter='${f}'; renderCurrentTab();" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${appState.recordFilter === f ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${f}</button>
-          `).join('')}
+        <div class="sticky top-0 bg-slate-50/95 backdrop-blur px-3 py-2.5 border-b border-slate-200/70 z-10 flex items-center gap-2">
+          <div class="flex-1 flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${filters.map(f => `
+              <button onclick="appState.recordFilter='${f}'; renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${appState.recordFilter === f ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${f}</button>
+            `).join('')}
+          </div>
+          <button type="button" onclick="openLogExportModal('records')" class="shrink-0 px-2.5 py-1.5 rounded-full bg-slate-800 text-white text-[11px] font-bold shadow-sm active:scale-95">📄 日志输出</button>
         </div>
         <div class="p-3 space-y-3">
           ${list.length ? list.map(r => `
@@ -1381,14 +1711,15 @@
     function deleteRecord(id) {
       showDialog({
         title: '删除农事记录',
-        html: '确定要删除这条农事记录吗？（已扣减的库存不会自动回滚，可在库存页手动调整）',
+        html: '确定要删除这条农事记录吗？删除后，当前库存将自动根据统计用量重新同步（库存总量保持不变）。',
         buttons: [
           {
             text: '确认删除',
             className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-rose-600 text-white',
             onClick: () => {
               appState.records = appState.records.filter(r => String(r.id) !== String(id));
-              saveState(); renderCurrentTab(); showToast('已删除记录');
+              syncCurrentInventory();
+              saveState(); renderCurrentTab(); showToast('已删除记录并同步更新库存');
             }
           },
           { text: '取消' }
@@ -1869,7 +2200,7 @@
 
               <div class="space-y-2.5">
                 <div class="flex items-center justify-between">
-                  <span class="font-bold text-slate-800">🧪 用药 / 肥料实际用量（${s.editingId ? '修改后自动同步库存差额' : '保存自动扣库存'}）</span>
+                  <span class="font-bold text-slate-800">🧪 用药 / 肥料实际用量（库存自动按统计用量同步，总量不变）</span>
                   <button type="button" onclick="addRecChemRow()" class="px-2.5 py-1 rounded-lg bg-agri-50 text-agri-800 border border-agri-200 font-bold">+ 混配</button>
                 </div>
                 ${s.items.map((it, idx) => {
@@ -2041,43 +2372,12 @@
       }
     }
 
-    function deductInventory(kind, name, usedAmount, usedUnit) {
-      const inv = getInvItem(kind, name);
-      if (!inv || usedAmount <= 0) return;
-      let delta = usedAmount;
-      if (usedUnit === 'kg' && inv.unit === 'g') delta = usedAmount * 1000;
-      else if (usedUnit === 'L' && inv.unit === 'ml') delta = usedAmount * 1000;
-      const totalBefore = inv.qty * inv.spec + inv.remainder;
-      const totalAfter = Math.max(0, Number((totalBefore - delta).toFixed(1)));
-      inv.qty = Math.floor(totalAfter / inv.spec);
-      inv.remainder = Number((totalAfter - inv.qty * inv.spec).toFixed(1));
-    }
-
-    function refundInventory(kind, name, usedAmount, usedUnit) {
-      const inv = getInvItem(kind, name);
-      if (!inv || usedAmount <= 0) return;
-      let delta = usedAmount;
-      if (usedUnit === 'kg' && inv.unit === 'g') delta = usedAmount * 1000;
-      else if (usedUnit === 'L' && inv.unit === 'ml') delta = usedAmount * 1000;
-      const totalBefore = inv.qty * inv.spec + inv.remainder;
-      const totalAfter = Math.max(0, Number((totalBefore + delta).toFixed(1)));
-      inv.qty = Math.floor(totalAfter / inv.spec);
-      inv.remainder = Number((totalAfter - inv.qty * inv.spec).toFixed(1));
-    }
-
     function saveRecordForm() {
       const s = recForm;
       const isEdit = !!s.editingId;
       const editIdx = isEdit ? appState.records.findIndex(r => String(r.id) === String(s.editingId)) : -1;
       const oldRec = editIdx >= 0 ? appState.records[editIdx] : null;
-      let hadChem = false;
-      if (oldRec && ['打药', '施肥', '灌根'].includes(oldRec.type) && Array.isArray(oldRec.items) && oldRec.items.length) {
-        hadChem = true;
-        oldRec.items.forEach(it => {
-          const k = it.kind || (oldRec.type === '施肥' ? 'fertilizers' : 'pesticides');
-          refundInventory(k, it.name, Number(it.amount) || 0, it.unit);
-        });
-      }
+      const hadChem = !!(oldRec && ['打药', '施肥', '灌根'].includes(oldRec.type) && Array.isArray(oldRec.items) && oldRec.items.length);
 
       const entry = {
         id: oldRec ? oldRec.id : ('rec_' + Date.now()),
@@ -2102,7 +2402,6 @@
           entry.diseases = [...s.diseases];
           entry.pests = [...s.pests];
         }
-        entry.items.forEach(it => deductInventory(it.kind, it.name, it.amount, it.unit));
       } else if (s.type === '浇水') {
         entry.waterMethod = s.waterMethod;
         entry.duration = s.duration;
@@ -2122,11 +2421,13 @@
       } else {
         appState.records.unshift(entry);
       }
+      // 严格按统计用量同步库存，绝不改变库存总量
+      syncCurrentInventory();
       saveState(); closeModal(); renderCurrentTab();
       if (editIdx >= 0) {
-        showToast('已更新农事记录' + (hadChem || isChem ? '并同步调整库存' : ''));
+        showToast('已更新农事记录' + (hadChem || isChem ? '并按统计同步库存' : ''));
       } else {
-        showToast('已保存农事记录' + (isChem ? '并自动扣减库存' : ''));
+        showToast('已保存农事记录' + (isChem ? '并按统计同步库存' : ''));
       }
     }
 
@@ -2146,10 +2447,13 @@
       };
 
       container.innerHTML = `
-        <div class="sticky top-0 bg-slate-50/95 backdrop-blur px-3 py-2.5 border-b border-slate-200/70 z-10 flex gap-1.5 overflow-x-auto no-scrollbar">
-          ${filters.map(f => `
-            <button onclick="appState.issueFilter='${f}'; renderCurrentTab();" class="shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all ${appState.issueFilter === f ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${f}</button>
-          `).join('')}
+        <div class="sticky top-0 bg-slate-50/95 backdrop-blur px-3 py-2.5 border-b border-slate-200/70 z-10 flex items-center gap-2">
+          <div class="flex-1 flex gap-1.5 overflow-x-auto no-scrollbar">
+            ${filters.map(f => `
+              <button onclick="appState.issueFilter='${f}'; renderCurrentTab();" class="shrink-0 px-3 py-1.5 rounded-full text-xs font-bold transition-all ${appState.issueFilter === f ? 'bg-agri-700 text-white shadow-sm' : 'bg-white text-slate-600 border border-slate-200'}">${f}</button>
+            `).join('')}
+          </div>
+          <button type="button" onclick="openLogExportModal('issues')" class="shrink-0 px-2.5 py-1.5 rounded-full bg-slate-800 text-white text-[11px] font-bold shadow-sm active:scale-95">📄 日志输出</button>
         </div>
         <div class="p-3 space-y-3">
           ${list.length ? list.map(i => `
@@ -2583,7 +2887,7 @@
       return String(k || '').trim().replace(/^Bearer\s+/i, '').trim();
     }
 
-    async function callAiWithProfile(prof, { prompt, imageBase64 = null }) {
+    async function callAiWithProfile(prof, { prompt, imageBase64 = null, maxTokens = 1500, timeoutMs = 45000 }) {
       const apiKey = cleanApiKey(prof?.apiKey);
       if (!prof || !apiKey) throw new Error('NO_KEY');
       const model = String(prof.model || '').trim();
@@ -2596,7 +2900,11 @@
           const m = imageBase64.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
           if (m) parts.push({ inline_data: { mime_type: m[1], data: m[2] } });
         }
-        const res = await httpPostJson(url, { 'Content-Type': 'application/json' }, { contents: [{ parts }] });
+        const geminiPayload = {
+          contents: [{ parts }],
+          generationConfig: { maxOutputTokens: Math.max(2048, Number(maxTokens) || 2048) }
+        };
+        const res = await httpPostJson(url, { 'Content-Type': 'application/json' }, geminiPayload, timeoutMs);
         if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.text.slice(0, 260)}`);
         const data = JSON.parse(res.text || '{}');
         const text = data.candidates?.[0]?.content?.parts?.map(p => p.text).join('\n') || '未获取到回复';
@@ -2612,17 +2920,16 @@
           ? [{ type: 'image_url', image_url: { url: imageBase64 } }, { type: 'text', text: prompt }]
           : prompt;
         const body = { model, messages: [{ role: 'user', content }] };
-        if (isZhipu) {
-          body.max_tokens = 1500;
-          // glm-4.5/4.6 系列可关闭思考加速响应，避免超时
-          if (/glm-4\.[56]/i.test(model)) {
-            body.thinking = { type: 'disabled' };
-          }
+        if (isZhipu || maxTokens > 1500) {
+          body.max_tokens = Math.max(1500, Number(maxTokens) || 1500);
+        }
+        if (isZhipu && /glm-4\.[56]/i.test(model)) {
+          body.thinking = { type: 'disabled' };
         }
         const res = await httpPostJson(endpoint, {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${apiKey}`
-        }, body);
+        }, body, timeoutMs);
         if (!res.ok) {
           let errMsg = res.text.slice(0, 260);
           try {
@@ -3265,35 +3572,67 @@
     }
 
     function renderInvItems(tab, items) {
+      syncCurrentInventory();
       if (!items.length) return `<p class="text-center text-slate-400 py-6">暂无匹配项</p>`;
       if (appState.dictViewMode === 'tags') {
         return `
           <div class="flex flex-wrap gap-1.5 pt-1">
-            ${items.map(it => `
-              <button onclick="openEditInvModal('${tab}', '${escapeHtml(it.name)}')" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-left active:bg-agri-50">
-                <span class="font-bold text-slate-800">${escapeHtml(it.name)}</span>
-                <span class="text-[10px] text-agri-700 font-bold ml-1">${it.qty}${escapeHtml(it.packUnit)}</span>
-              </button>
-            `).join('')}
+            ${items.map(it => {
+              const remBase = Math.max(0, Number(((it.totalBase || 0) - (it.usedBase || 0)).toFixed(1)));
+              return `
+                <button onclick="openEditInvModal('${tab}', '${escapeHtml(it.name)}')" class="px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-left active:bg-agri-50">
+                  <span class="font-bold text-slate-800">${escapeHtml(it.name)}</span>
+                  <span class="text-[10px] ${remBase <= 0 ? 'text-rose-600' : 'text-agri-700'} font-bold ml-1">存${formatInvBrief(remBase, it)}</span>
+                  <span class="text-[10px] text-slate-400 ml-0.5">/ 总${formatInvBrief(it.totalBase || 0, it)}</span>
+                </button>
+              `;
+            }).join('')}
           </div>
         `;
       }
       return `
-        <div class="divide-y divide-slate-100">
-          ${items.map(it => `
-            <div class="py-2.5 flex items-center justify-between gap-2">
-              <div onclick="openEditInvModal('${tab}', '${escapeHtml(it.name)}')" class="min-w-0 flex-1 cursor-pointer">
-                <div class="font-bold text-slate-900 truncate">${escapeHtml(it.name)}</div>
-                <div class="text-[11px] text-slate-500 mt-0.5">
-                  规格 ${fmtNum(it.spec)}${escapeHtml(it.unit)}/${escapeHtml(it.packUnit)} · 余 <b class="${it.qty === 0 && it.remainder === 0 ? 'text-rose-600' : 'text-agri-800'}">${it.qty}${escapeHtml(it.packUnit)}${it.remainder > 0 ? ` + ${fmtNum(it.remainder)}${escapeHtml(it.unit)}` : ''}</b>
+        <div class="space-y-2 pt-1">
+          <div class="text-[10px] text-slate-400 bg-slate-50 rounded-xl px-2.5 py-1.5 border border-slate-100">
+            💡 规则：仅点击「＋ 新增库存」时增加<b>总量</b>，其余时间总量锁定不变；<b>库存</b>自动按统计中的实际用量实时同步。
+          </div>
+          <div class="divide-y divide-slate-100">
+            ${items.map(it => {
+              const totalBase = Number(it.totalBase) || 0;
+              const usedBase = Number(it.usedBase) || 0;
+              const remBase = Math.max(0, Number((totalBase - usedBase).toFixed(1)));
+              const overused = Number(it.overusedBase) || 0;
+              return `
+                <div class="py-2.5 space-y-2">
+                  <div class="flex items-center justify-between gap-2">
+                    <div onclick="openEditInvModal('${tab}', '${escapeHtml(it.name)}')" class="min-w-0 flex-1 cursor-pointer">
+                      <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="font-bold text-slate-900 truncate">${escapeHtml(it.name)}</span>
+                        <span class="text-[10px] text-slate-400 shrink-0">${fmtNum(it.spec)}${escapeHtml(it.unit)}/${escapeHtml(it.packUnit)}</span>
+                      </div>
+                    </div>
+                    <button type="button" onclick="openAddStockModal('${tab}', '${escapeHtml(it.name)}')" class="shrink-0 px-2.5 py-1.5 rounded-xl bg-agri-700 hover:bg-agri-800 active:scale-95 text-white text-[11px] font-bold shadow-sm">＋ 新增库存</button>
+                  </div>
+                  <div onclick="openEditInvModal('${tab}', '${escapeHtml(it.name)}')" class="grid grid-cols-3 gap-1.5 cursor-pointer">
+                    <div class="bg-slate-50 rounded-xl px-2 py-1.5 border border-slate-200/80">
+                      <div class="text-[10px] text-slate-400">库存总量</div>
+                      <div class="font-bold text-slate-800 text-[11px] truncate">${formatInvBrief(totalBase, it)}</div>
+                      <div class="text-[9px] text-slate-400">${fmtNum(totalBase)}${escapeHtml(it.unit)}</div>
+                    </div>
+                    <div class="bg-amber-50/60 rounded-xl px-2 py-1.5 border border-amber-200/70">
+                      <div class="text-[10px] text-amber-700">统计已用</div>
+                      <div class="font-bold text-amber-900 text-[11px] truncate">${fmtNum(usedBase)}${escapeHtml(it.unit)}</div>
+                      <div class="text-[9px] text-amber-700/80">${usedBase > 0 ? `约 ${(usedBase / it.spec).toFixed(2)}${escapeHtml(it.packUnit)}` : '尚未使用'}</div>
+                    </div>
+                    <div class="${remBase <= 0 ? 'bg-rose-50/70 border-rose-200' : 'bg-agri-50/70 border-agri-200'} rounded-xl px-2 py-1.5 border">
+                      <div class="text-[10px] ${remBase <= 0 ? 'text-rose-600' : 'text-agri-700'}">当前库存</div>
+                      <div class="font-black ${remBase <= 0 ? 'text-rose-600' : 'text-agri-800'} text-[11px] truncate">${formatInvBrief(remBase, it)}</div>
+                      <div class="text-[9px] ${remBase <= 0 ? 'text-rose-500' : 'text-agri-700/80'}">${overused > 0 ? `超用 ${fmtNum(overused)}${escapeHtml(it.unit)}` : `${fmtNum(remBase)}${escapeHtml(it.unit)}`}</div>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <div class="flex items-center gap-1 shrink-0">
-                <button onclick="stepInvQty('${tab}', '${escapeHtml(it.name)}', -1)" class="w-7 h-7 rounded-lg bg-slate-100 text-slate-700 font-bold">−</button>
-                <button onclick="stepInvQty('${tab}', '${escapeHtml(it.name)}', 1)" class="w-7 h-7 rounded-lg bg-agri-50 text-agri-800 border border-agri-200 font-bold">＋</button>
-              </div>
-            </div>
-          `).join('')}
+              `;
+            }).join('')}
+          </div>
         </div>
       `;
     }
@@ -3321,11 +3660,87 @@
       `;
     }
 
-    function stepInvQty(tab, name, delta) {
+    function updateAddStockPreview(spec, unit, packUnit, curTotal, curUsed) {
+      const packs = Math.max(0, Number(document.getElementById('add-st-packs')?.value) || 0);
+      const rem = Math.max(0, Number(document.getElementById('add-st-rem')?.value) || 0);
+      const addBase = Number((packs * spec + rem).toFixed(1));
+      const newTotal = Number((curTotal + addBase).toFixed(1));
+      const newRem = Math.max(0, Number((newTotal - curUsed).toFixed(1)));
+      const el = document.getElementById('add-st-preview');
+      if (el) {
+        const fakeItem = { spec, unit, packUnit };
+        el.innerHTML = addBase > 0
+          ? `本次入库：<b>+${formatInvBrief(addBase, fakeItem)}</b> (+${fmtNum(addBase)}${escapeHtml(unit)})<br/>更新后总量：<b class="text-slate-900">${formatInvBrief(newTotal, fakeItem)}</b> · 当前库存：<b class="text-agri-800">${formatInvBrief(newRem, fakeItem)}</b>`
+          : '请输入要新增的整件数量或零头数量';
+      }
+    }
+
+    function openAddStockModal(tab, name) {
+      syncCurrentInventory();
       const it = appState.dictionaries[tab].find(x => x.name === name);
       if (!it) return;
-      it.qty = Math.max(0, (Number(it.qty) || 0) + delta);
-      saveState(); renderCurrentTab();
+      const curTotal = Number(it.totalBase) || 0;
+      const curUsed = Number(it.usedBase) || 0;
+      const curRem = Math.max(0, Number((curTotal - curUsed).toFixed(1)));
+      showDialog({
+        title: `＋ 新增库存 · ${it.name}`,
+        html: `
+          <div class="space-y-2.5 text-left">
+            <div class="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-2"><div class="text-slate-400">当前总量</div><div class="font-bold text-slate-800 mt-0.5">${formatInvBrief(curTotal, it)}</div></div>
+              <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-amber-700">统计已用</div><div class="font-bold text-amber-900 mt-0.5">${fmtNum(curUsed)}${escapeHtml(it.unit)}</div></div>
+              <div class="bg-agri-50 border border-agri-200 rounded-xl p-2"><div class="text-agri-700">当前库存</div><div class="font-bold text-agri-800 mt-0.5">${formatInvBrief(curRem, it)}</div></div>
+            </div>
+            <div class="flex gap-1.5">
+              ${[1, 2, 5, 10].map(n => `<button type="button" onclick="document.getElementById('add-st-packs').value=${n}; updateAddStockPreview(${it.spec}, '${escapeHtml(it.unit)}', '${escapeHtml(it.packUnit)}', ${curTotal}, ${curUsed});" class="flex-1 py-1.5 rounded-lg bg-agri-50 text-agri-800 border border-agri-200 font-bold text-[11px]">+${n}${escapeHtml(it.packUnit)}</button>`).join('')}
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label class="text-[10px] font-bold text-slate-500">新增整件 (${escapeHtml(it.packUnit)})</label>
+                <input id="add-st-packs" type="number" min="0" step="1" value="1" oninput="updateAddStockPreview(${it.spec}, '${escapeHtml(it.unit)}', '${escapeHtml(it.packUnit)}', ${curTotal}, ${curUsed})" class="w-full mt-1 bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-2 font-bold" />
+              </div>
+              <div>
+                <label class="text-[10px] font-bold text-slate-500">新增零头 (${escapeHtml(it.unit)})</label>
+                <input id="add-st-rem" type="number" min="0" step="0.1" value="0" oninput="updateAddStockPreview(${it.spec}, '${escapeHtml(it.unit)}', '${escapeHtml(it.packUnit)}', ${curTotal}, ${curUsed})" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-bold" />
+              </div>
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-slate-500">入库备注（选填）</label>
+              <input id="add-st-note" type="text" placeholder="如：采购补货 / 调拨入库" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5" />
+            </div>
+            <div id="add-st-preview" class="bg-emerald-50 border border-emerald-200 rounded-xl p-2.5 text-[11px] text-emerald-900 leading-relaxed">
+              本次入库：<b>+${formatInvBrief(it.spec, it)}</b> (+${fmtNum(it.spec)}${escapeHtml(it.unit)})<br/>更新后总量：<b class="text-slate-900">${formatInvBrief(curTotal + it.spec, it)}</b> · 当前库存：<b class="text-agri-800">${formatInvBrief(Math.max(0, curTotal + it.spec - curUsed), it)}</b>
+            </div>
+          </div>
+        `,
+        buttons: [
+          {
+            text: '确认新增库存（累加到总量）',
+            className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            onClick: () => {
+              const packs = Math.max(0, Number(document.getElementById('add-st-packs')?.value) || 0);
+              const rem = Math.max(0, Number(document.getElementById('add-st-rem')?.value) || 0);
+              const addBase = Number((packs * it.spec + rem).toFixed(1));
+              if (addBase <= 0) { showToast('请输入大于 0 的新增数量', 'error'); return false; }
+              const note = (document.getElementById('add-st-note')?.value || '').trim();
+              it.totalBase = Number(((Number(it.totalBase) || 0) + addBase).toFixed(1));
+              if (!Array.isArray(it.stockInLogs)) it.stockInLogs = [];
+              it.stockInLogs.unshift({
+                time: nowLocalISO().slice(0, 16).replace('T', ' '),
+                addPacks: packs,
+                addRem: rem,
+                addBase,
+                note
+              });
+              if (it.stockInLogs.length > 30) it.stockInLogs = it.stockInLogs.slice(0, 30);
+              syncCurrentInventory();
+              saveState(); renderCurrentTab();
+              showToast(`已新增库存 +${formatInvBrief(addBase, it)}，总量已更新`);
+            }
+          },
+          { text: '取消' }
+        ]
+      });
     }
 
     function openAddDictItemModal(tab) {
@@ -3423,13 +3838,25 @@
     }
 
     function openEditInvModal(tab, oldName) {
+      syncCurrentInventory();
       const exist = oldName ? appState.dictionaries[tab].find(x => x.name === oldName) : null;
-      const item = exist || { name: '', spec: 500, unit: tab === 'fertilizers' ? 'g' : 'ml', packUnit: tab === 'fertilizers' ? '袋' : '瓶', qty: 1, remainder: 0 };
+      const item = exist || { name: '', spec: 500, unit: tab === 'fertilizers' ? 'g' : 'ml', packUnit: tab === 'fertilizers' ? '袋' : '瓶', qty: 0, remainder: 0, totalBase: 0, usedBase: 0, stockInLogs: [] };
+      const totalBase = Number(item.totalBase) || 0;
+      const usedBase = Number(item.usedBase) || 0;
+      const remBase = Math.max(0, Number((totalBase - usedBase).toFixed(1)));
+      const logs = Array.isArray(item.stockInLogs) ? item.stockInLogs.slice(0, 5) : [];
 
       showDialog({
-        title: exist ? `编辑${appState.categoryLabels[tab]}` : `新增${appState.categoryLabels[tab]}`,
+        title: exist ? `管理${appState.categoryLabels[tab]}` : `新增${appState.categoryLabels[tab]}`,
         html: `
           <div class="space-y-2.5 text-left">
+            ${exist ? `
+              <div class="grid grid-cols-3 gap-1.5 text-center text-[10px]">
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-2"><div class="text-slate-400">库存总量(锁定)</div><div class="font-bold text-slate-800 mt-0.5">${formatInvBrief(totalBase, item)}</div><div class="text-[9px] text-slate-400">${fmtNum(totalBase)}${escapeHtml(item.unit)}</div></div>
+                <div class="bg-amber-50 border border-amber-200 rounded-xl p-2"><div class="text-amber-700">统计已用</div><div class="font-bold text-amber-900 mt-0.5">${fmtNum(usedBase)}${escapeHtml(item.unit)}</div></div>
+                <div class="${remBase <= 0 ? 'bg-rose-50 border-rose-200' : 'bg-agri-50 border-agri-200'} border rounded-xl p-2"><div class="${remBase <= 0 ? 'text-rose-600' : 'text-agri-700'}">当前库存</div><div class="font-bold ${remBase <= 0 ? 'text-rose-600' : 'text-agri-800'} mt-0.5">${formatInvBrief(remBase, item)}</div></div>
+              </div>
+            ` : ''}
             <div>
               <label class="text-[11px] font-bold text-slate-500">药肥名称 *</label>
               <input id="inv-name" type="text" value="${escapeHtml(item.name)}" placeholder="如：22.4%螺虫乙酯" class="w-full mt-1 bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 font-bold" />
@@ -3452,39 +3879,73 @@
                 </select>
               </div>
             </div>
-            <div class="grid grid-cols-2 gap-2">
-              <div>
-                <label class="text-[10px] font-bold text-slate-500">整件库存数量</label>
-                <input id="inv-qty" type="number" min="0" value="${item.qty}" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-bold" />
+            ${!exist ? `
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[10px] font-bold text-slate-500">初始入库整件数</label>
+                  <input id="inv-init-qty" type="number" min="0" value="0" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-bold" />
+                </div>
+                <div>
+                  <label class="text-[10px] font-bold text-slate-500">初始零头 (ml/g)</label>
+                  <input id="inv-init-rem" type="number" min="0" step="0.1" value="0" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-bold" />
+                </div>
               </div>
-              <div>
-                <label class="text-[10px] font-bold text-slate-500">开封零头余量</label>
-                <input id="inv-rem" type="number" min="0" step="0.1" value="${item.remainder}" class="w-full mt-1 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 font-bold" />
-              </div>
-            </div>
+              <p class="text-[10px] text-slate-400">创建后总量将被锁定，后续请点击「＋ 新增库存」累加总量。</p>
+            ` : `
+              ${logs.length ? `
+                <div class="bg-slate-50 rounded-xl p-2.5 border border-slate-200 space-y-1">
+                  <div class="text-[10px] font-bold text-slate-500">📦 最近新增库存记录</div>
+                  ${logs.map(lg => `<div class="text-[10px] text-slate-600 flex items-center justify-between gap-2"><span class="truncate">${escapeHtml(lg.time)}${lg.note ? ` · ${escapeHtml(lg.note)}` : ''}</span><b class="text-agri-700 shrink-0">+${fmtNum(lg.addBase)}${escapeHtml(item.unit)}</b></div>`).join('')}
+                </div>
+              ` : '<p class="text-[10px] text-slate-400">修改基础信息不会改变库存总量；如需补货请点下方「＋ 新增库存」。</p>'}
+            `}
           </div>
         `,
         buttons: [
-          {
-            text: '保存',
+          ...(exist ? [{
+            text: '＋ 新增库存（补货入库）',
             className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
+            keepOpen: true,
+            onClick: () => { openAddStockModal(tab, oldName); }
+          }] : []),
+          {
+            text: exist ? '保存基础信息（总量不变）' : '确认创建',
+            className: exist ? 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-50 text-agri-800 border border-agri-200' : 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white',
             onClick: () => {
               const name = (document.getElementById('inv-name')?.value || '').trim();
               if (!name) { showToast('请输入名称', 'error'); return false; }
-              const obj = {
-                name,
-                spec: Math.max(1, Number(document.getElementById('inv-spec')?.value) || 500),
-                unit: document.getElementById('inv-unit')?.value || 'ml',
-                packUnit: document.getElementById('inv-pack')?.value || '瓶',
-                qty: Math.max(0, Number(document.getElementById('inv-qty')?.value) || 0),
-                remainder: Math.max(0, Number(document.getElementById('inv-rem')?.value) || 0)
-              };
+              const spec = Math.max(1, Number(document.getElementById('inv-spec')?.value) || 500);
+              const unit = document.getElementById('inv-unit')?.value || 'ml';
+              const packUnit = document.getElementById('inv-pack')?.value || '瓶';
               if (exist) {
-                Object.assign(exist, obj);
+                if (name !== oldName && appState.dictionaries[tab].some(x => x.name === name)) {
+                  showToast('该名称已存在', 'error'); return false;
+                }
+                if (name !== oldName) {
+                  appState.records.forEach(r => {
+                    (r.items || []).forEach(it => {
+                      const k = it.kind || (r.type === '施肥' ? 'fertilizers' : 'pesticides');
+                      if (k === tab && it.name === oldName) it.name = name;
+                    });
+                  });
+                }
+                exist.name = name;
+                exist.spec = spec;
+                exist.unit = unit;
+                exist.packUnit = packUnit;
               } else {
                 if (appState.dictionaries[tab].some(x => x.name === name)) { showToast('该名称已存在', 'error'); return false; }
-                appState.dictionaries[tab].unshift(obj);
+                const initQty = Math.max(0, Number(document.getElementById('inv-init-qty')?.value) || 0);
+                const initRem = Math.max(0, Number(document.getElementById('inv-init-rem')?.value) || 0);
+                const initBase = Number((initQty * spec + initRem).toFixed(1));
+                appState.dictionaries[tab].unshift({
+                  name, spec, unit, packUnit,
+                  totalBase: initBase,
+                  qty: 0, remainder: 0,
+                  stockInLogs: initBase > 0 ? [{ time: nowLocalISO().slice(0, 16).replace('T', ' '), addPacks: initQty, addRem: initRem, addBase: initBase, note: '建档初始库存' }] : []
+                });
               }
+              syncCurrentInventory();
               saveState(); renderCurrentTab(); showToast(`已保存「${name}」`);
             }
           },
@@ -3975,6 +4436,7 @@
           if (!target.customPotSpecs) target.customPotSpecs = [];
           if (!target.customPotSpecs.includes(sp)) target.customPotSpecs.push(sp);
         });
+        syncInventoryWithUsage(target.dictionaries, target.records);
       };
 
       if (Array.isArray(p.nurseries) && p.nurseries.length) {
@@ -3983,14 +4445,17 @@
           if (exist) {
             mergeIntoNursery(exist, inc);
           } else {
+            const newDicts = normalizeDicts(inc.dictionaries);
+            const newRecs = normalizeRecordsList(inc.records);
+            syncInventoryWithUsage(newDicts, newRecs);
             appState.nurseries.push({
               id: inc.id || ('farm_' + Date.now() + '_' + addN),
               name: inc.name || '导入苗圃',
               categoryLabels: { ...DEFAULT_CATEGORY_LABELS, ...(inc.categoryLabels || {}) },
-              dictionaries: normalizeDicts(inc.dictionaries),
+              dictionaries: newDicts,
               plantsDb: Array.isArray(inc.plantsDb) ? inc.plantsDb : [],
-              records: Array.isArray(inc.records) ? inc.records : [],
-              issues: Array.isArray(inc.issues) ? inc.issues : [],
+              records: newRecs,
+              issues: normalizeIssuesList(inc.issues),
               customPotSpecs: Array.isArray(inc.customPotSpecs) ? inc.customPotSpecs : [],
               aiPlanHistory: Array.isArray(inc.aiPlanHistory) ? inc.aiPlanHistory : []
             });
@@ -4012,6 +4477,417 @@
         html: `本次智能合并新增：${addN ? `<b>${addN}</b> 个新苗圃、` : ''}<b>${addR}</b> 条农事、<b>${addI}</b> 条巡查问题、<b>${addP}</b> 种植物档案。`,
         buttons: [{ text: '知道了', className: 'w-full py-2.5 rounded-xl text-xs font-bold bg-agri-700 text-white' }]
       });
+    }
+
+
+    /*************************************************************************
+     * 10.5 农事操作与巡查问题 — 日志输出模块（支持 TXT / CSV / Markdown 复制与文件分享）
+     *************************************************************************/
+    let logExportForm = {
+      scope: 'records',
+      datePreset: 'all',
+      startDate: '',
+      endDate: '',
+      recordType: '全部',
+      issueStatus: '全部',
+      format: 'txt'
+    };
+
+    function csvEscapeCell(val) {
+      const s = String(val ?? '').replace(/\r?\n/g, ' ');
+      if (/[,"\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    }
+
+    function applyLogDatePreset(preset) {
+      logExportForm.datePreset = preset;
+      const today = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      const fmtD = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      if (preset === 'all') {
+        logExportForm.startDate = '';
+        logExportForm.endDate = '';
+      } else if (preset === '7d') {
+        const s = new Date(today); s.setDate(s.getDate() - 6);
+        logExportForm.startDate = fmtD(s);
+        logExportForm.endDate = fmtD(today);
+      } else if (preset === '30d') {
+        const s = new Date(today); s.setDate(s.getDate() - 29);
+        logExportForm.startDate = fmtD(s);
+        logExportForm.endDate = fmtD(today);
+      } else if (preset === 'month') {
+        logExportForm.startDate = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-01`;
+        logExportForm.endDate = fmtD(today);
+      }
+      renderLogExportModal(false);
+    }
+
+    function getFilteredLogsForExport(cfg) {
+      const inRange = dt => {
+        const d = String(dt || '').slice(0, 10);
+        if (!d) return !cfg.startDate && !cfg.endDate;
+        if (cfg.startDate && d < cfg.startDate) return false;
+        if (cfg.endDate && d > cfg.endDate) return false;
+        return true;
+      };
+      const records = (cfg.scope === 'records' || cfg.scope === 'both')
+        ? appState.records
+            .filter(r => inRange(r.datetime))
+            .filter(r => cfg.recordType === '全部' || r.type === cfg.recordType)
+            .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''))
+        : [];
+      const issues = (cfg.scope === 'issues' || cfg.scope === 'both')
+        ? appState.issues
+            .filter(i => inRange(i.datetime))
+            .filter(i => cfg.issueStatus === '全部' || i.status === cfg.issueStatus)
+            .sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''))
+        : [];
+      return { records, issues };
+    }
+
+    function formatRecordSummaryDetail(r) {
+      const parts = [];
+      if (['打药', '灌根'].includes(r.type)) {
+        const targets = [...(r.diseases || []).map(x => `病:${x}`), ...(r.pests || []).map(x => `虫:${x}`)];
+        if (r.targetMode || targets.length) parts.push(`防治[${r.targetMode || '常规'}${targets.length ? ': ' + targets.join('、') : ''}]`);
+      }
+      if ((r.items || []).length) {
+        parts.push(`兑水${fmtNum(r.tankSize || 200)}L×${fmtNum(r.tankCount || 1)}桶=${fmtNum(r.waterVolume || 200)}L`);
+        parts.push('实耗: ' + r.items.map(it => `${it.name} ${fmtNum(it.amount)}${it.unit}(单桶${fmtNum(it.perTankAmount || it.amount)}${it.unit})`).join(' + '));
+      }
+      if (r.type === '换盆') {
+        parts.push(`规格 ${r.oldPot || '原盆'}→${r.newPot || '新盆'}${r.repotQty ? ` 共${r.repotQty}盆` : ''}${r.substrate ? ` 基质:${r.substrate}` : ''}`);
+      }
+      if (r.type === '剪叶') {
+        parts.push(`${r.pruneType || '常规剪叶'}${r.pruneQty ? ` 共${r.pruneQty}盆/株` : ''}${r.pruneDisinfect ? ` 消毒:${r.pruneDisinfect}` : ''}`);
+      }
+      if (r.type === '浇水' && (r.waterMethod || r.duration)) {
+        parts.push(`${r.waterMethod || '常规浇水'}${r.duration ? ` ${r.duration}` : ''}`);
+      }
+      return parts.join('；');
+    }
+
+    function buildLogOutputText(cfg) {
+      const { records, issues } = getFilteredLogsForExport(cfg);
+      const exportTime = nowLocalISO().replace('T', ' ');
+      const dateDesc = (cfg.startDate || cfg.endDate) ? `${cfg.startDate || '起始'} 至 ${cfg.endDate || '至今'}` : '全部时间';
+      const scopeLabel = cfg.scope === 'records' ? '农事操作日志' : (cfg.scope === 'issues' ? '巡查问题日志' : '农事与问题综合日志');
+
+      if (cfg.format === 'csv') {
+        const lines = [];
+        if (cfg.scope === 'records') {
+          lines.push(['时间', '苗圃', '操作类型', '作业区域', '植物种类', '防治对象/规格', '总兑水量(L)', '药肥与实际用量', '备注'].map(csvEscapeCell).join(','));
+          records.forEach(r => {
+            const targetOrSpec = ['打药', '灌根'].includes(r.type)
+              ? [r.targetMode, ...(r.diseases || []).map(x => `病:${x}`), ...(r.pests || []).map(x => `虫:${x}`)].filter(Boolean).join(' ')
+              : r.type === '换盆' ? `${r.oldPot || ''}→${r.newPot || ''} ${r.repotQty ? r.repotQty + '盆' : ''} ${r.substrate || ''}`.trim()
+              : r.type === '剪叶' ? `${r.pruneType || ''} ${r.pruneQty ? r.pruneQty + '株' : ''} ${r.pruneDisinfect || ''}`.trim()
+              : r.type === '浇水' ? `${r.waterMethod || ''} ${r.duration || ''}`.trim() : '';
+            const chemStr = (r.items || []).map(it => `${it.name} ${fmtNum(it.amount)}${it.unit}`).join(' + ');
+            lines.push([
+              (r.datetime || '').replace('T', ' '), appState.farmName, r.type, r.area || '', r.plant || '',
+              targetOrSpec, r.waterVolume || '', chemStr, r.notes || ''
+            ].map(csvEscapeCell).join(','));
+          });
+        } else if (cfg.scope === 'issues') {
+          lines.push(['发现时间', '苗圃', '处理状态', '严重程度', '发现区域', '涉及植物', '问题分类', '具体问题', '现场照片数', '问题描述'].map(csvEscapeCell).join(','));
+          issues.forEach(i => {
+            lines.push([
+              (i.datetime || '').replace('T', ' '), appState.farmName, i.status || '', i.severity || '',
+              i.area || '', i.plant || '', i.issueCategory || '', i.issueDetail || '', (i.photos || []).length, i.description || ''
+            ].map(csvEscapeCell).join(','));
+          });
+        } else {
+          lines.push(['记录类别', '时间', '苗圃', '类型/状态', '区域', '植物', '详细内容', '备注/描述'].map(csvEscapeCell).join(','));
+          const combined = [
+            ...records.map(r => ({
+              dt: r.datetime || '',
+              row: ['农事操作', (r.datetime || '').replace('T', ' '), appState.farmName, r.type, r.area || '', r.plant || '', formatRecordSummaryDetail(r), r.notes || '']
+            })),
+            ...issues.map(i => ({
+              dt: i.datetime || '',
+              row: ['巡查问题', (i.datetime || '').replace('T', ' '), appState.farmName, `${i.status || ''}/${i.severity || ''}`, i.area || '', i.plant || '', [i.issueCategory, i.issueDetail, (i.photos || []).length ? `照片${i.photos.length}张` : ''].filter(Boolean).join(' · '), i.description || '']
+            }))
+          ].sort((a, b) => b.dt.localeCompare(a.dt));
+          combined.forEach(x => lines.push(x.row.map(csvEscapeCell).join(',')));
+        }
+        return { text: lines.join('\n'), count: records.length + issues.length, recCount: records.length, issCount: issues.length };
+      }
+
+      if (cfg.format === 'md') {
+        const out = [
+          `# 🌿 田间管家 · ${appState.farmName} ${scopeLabel}`,
+          `- **导出时间**：${exportTime}`,
+          `- **统计范围**：${dateDesc}`,
+          `- **记录统计**：${cfg.scope === 'records' ? `农事 ${records.length} 条` : cfg.scope === 'issues' ? `问题 ${issues.length} 条` : `农事 ${records.length} 条 · 问题 ${issues.length} 条`}`,
+          ''
+        ];
+        if (records.length) {
+          out.push('## 📋 农事操作日志', '');
+          records.forEach((r, idx) => {
+            const detail = formatRecordSummaryDetail(r);
+            out.push(`### ${idx + 1}. [${(r.datetime || '').replace('T', ' ')}] ${r.type} · ${r.area || '未选区域'}${r.plant ? `（${r.plant}）` : ''}`);
+            if (detail) out.push(`- **作业详情**：${detail}`);
+            if (r.notes) out.push(`- **备注**：${r.notes}`);
+            out.push('');
+          });
+        }
+        if (issues.length) {
+          out.push('## 🔍 巡查问题日志', '');
+          issues.forEach((i, idx) => {
+            out.push(`### ${idx + 1}. [${(i.datetime || '').replace('T', ' ')}] [${i.status || '待处理'} · ${i.severity || '中度'}] ${i.area || '未选区域'}${i.plant ? `（${i.plant}）` : ''}`);
+            if (i.issueCategory || i.issueDetail) out.push(`- **问题分类**：${[i.issueCategory, i.issueDetail].filter(Boolean).join(' / ')}`);
+            if (i.description) out.push(`- **情况描述**：${i.description}`);
+            if ((i.photos || []).length) out.push(`- **现场照片**：已存档 ${i.photos.length} 张`);
+            out.push('');
+          });
+        }
+        return { text: out.join('\n'), count: records.length + issues.length, recCount: records.length, issCount: issues.length };
+      }
+
+      // 纯文本日志 (.txt)
+      const out = [
+        `【田间管家 · ${appState.farmName} ${scopeLabel}】`,
+        `导出时间：${exportTime}`,
+        `日期范围：${dateDesc}`,
+        `统计条数：${cfg.scope === 'records' ? `农事 ${records.length} 条` : cfg.scope === 'issues' ? `问题 ${issues.length} 条` : `农事 ${records.length} 条，问题 ${issues.length} 条`}`,
+        '========================================'
+      ];
+      if (records.length) {
+        if (cfg.scope === 'both') out.push('', '【一、农事操作日志】');
+        records.forEach((r, idx) => {
+          out.push(`${idx + 1}. ${(r.datetime || '').replace('T', ' ')} | ${r.type} | ${r.area || '未选区域'}${r.plant ? ` | ${r.plant}` : ''}`);
+          const detail = formatRecordSummaryDetail(r);
+          if (detail) out.push(`   详情：${detail}`);
+          if (r.notes) out.push(`   备注：${r.notes}`);
+        });
+      }
+      if (issues.length) {
+        if (cfg.scope === 'both') out.push('', '【二、巡查问题日志】');
+        issues.forEach((i, idx) => {
+          out.push(`${idx + 1}. ${(i.datetime || '').replace('T', ' ')} | [${i.status || '待处理'}/${i.severity || '中度'}] | ${i.area || '未选区域'}${i.plant ? ` | ${i.plant}` : ''}`);
+          const cat = [i.issueCategory, i.issueDetail].filter(Boolean).join(' - ');
+          if (cat) out.push(`   分类：${cat}`);
+          if (i.description) out.push(`   描述：${i.description}`);
+          if ((i.photos || []).length) out.push(`   照片：共 ${i.photos.length} 张现场图`);
+        });
+      }
+      if (!records.length && !issues.length) {
+        out.push('（当前筛选条件下暂无记录）');
+      }
+      return { text: out.join('\n'), count: records.length + issues.length, recCount: records.length, issCount: issues.length };
+    }
+
+    async function exportTextFileReliable(content, fileName, mimeType, shareTitle) {
+      const capFs = window.Capacitor?.Plugins?.Filesystem;
+      const capShare = window.Capacitor?.Plugins?.Share;
+      if (capFs && capShare) {
+        try {
+          showToast('正在生成日志文件...', 'info');
+          const writeRes = await capFs.writeFile({
+            path: fileName,
+            data: content,
+            directory: 'CACHE',
+            encoding: 'utf8'
+          });
+          await capShare.share({
+            title: shareTitle,
+            text: shareTitle,
+            url: writeRes.uri,
+            dialogTitle: `分享或保存 ${fileName}`
+          });
+          showToast('已调起系统分享导出日志');
+          return;
+        } catch (e) {
+          if (/cancel/i.test(String(e?.message || e || ''))) return;
+        }
+      }
+
+      if (window.plus && plus.io && plus.share) {
+        try {
+          await new Promise((resolve, reject) => {
+            plus.io.requestFileSystem(plus.io.PUBLIC_DOWNLOADS || plus.io.PRIVATE_DOC, fs => {
+              fs.root.getFile(fileName, { create: true }, fileEntry => {
+                fileEntry.createWriter(writer => {
+                  writer.onwriteend = () => {
+                    plus.share.sendWithSystem({ content: shareTitle, pictures: [], href: fileEntry.toLocalURL() }, resolve, reject);
+                  };
+                  writer.onerror = reject;
+                  writer.write(content);
+                }, reject);
+              }, reject);
+            }, reject);
+          });
+          showToast('已调起系统分享');
+          return;
+        } catch (e) {}
+      }
+
+      const isCapNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+      const isAndroidWv = /; wv\)/i.test(navigator.userAgent || '');
+      const blob = new Blob([content], { type: mimeType });
+      try {
+        const file = new File([blob], fileName, { type: mimeType });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: shareTitle });
+          showToast('已调起系统分享导出日志');
+          return;
+        }
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+      }
+
+      if (isCapNative || isAndroidWv) {
+        const ok = await copyTextReliable(content.replace(/^\uFEFF/, ''));
+        if (ok) showToast('APK未装分享插件，已自动复制全部日志到剪贴板！');
+        else showToast('当前环境不支持文件下载，请点击「一键复制日志」', 'info');
+        return;
+      }
+
+      try {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = fileName;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showToast(`日志文件 ${fileName} 已下载`);
+      } catch (e) {
+        const ok = await copyTextReliable(content.replace(/^\uFEFF/, ''));
+        if (ok) showToast('下载受限，已自动复制全部日志文本');
+        else showToast('导出失败，请点击「一键复制日志」', 'error');
+      }
+    }
+
+    function openLogExportModal(defaultScope = 'records') {
+      logExportForm = {
+        scope: defaultScope,
+        datePreset: 'all',
+        startDate: '',
+        endDate: '',
+        recordType: '全部',
+        issueStatus: '全部',
+        format: 'txt'
+      };
+      const root = document.getElementById('modal-root');
+      const isFirstOpen = root.classList.contains('hidden');
+      if (isFirstOpen) pushBackGuard();
+      root.classList.remove('hidden');
+      renderLogExportModal(isFirstOpen);
+    }
+
+    function renderLogExportModal(isFirstOpen = false) {
+      const cfg = logExportForm;
+      const root = document.getElementById('modal-root');
+      const prevScroll = isFirstOpen ? 0 : (root.querySelector('.modal-scroll')?.scrollTop || 0);
+      const built = buildLogOutputText(cfg);
+
+      root.innerHTML = `
+        <div class="bg-white rounded-t-3xl max-h-[90%] flex flex-col ${isFirstOpen ? 'animate-slide-up' : ''} shadow-2xl">
+          <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div>
+              <h3 class="text-base font-bold text-slate-900">📄 日志输出 · ${escapeHtml(appState.farmName)}</h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">支持按日期与分类筛选，一键复制或导出文件</p>
+            </div>
+            <button onclick="closeModal()" class="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold">✕</button>
+          </div>
+          <div class="modal-scroll p-4 overflow-y-auto space-y-3 text-xs">
+            <!-- 输出模块选择 -->
+            <div class="grid grid-cols-3 gap-1.5">
+              ${[['records', '📋 农事日志'], ['issues', '🔍 问题日志'], ['both', '📑 综合日志']].map(([k, label]) => `
+                <button type="button" onclick="logExportForm.scope='${k}'; renderLogExportModal(false);" class="py-2 rounded-xl font-bold border transition-all ${cfg.scope === k ? 'bg-agri-700 text-white border-agri-700 shadow-sm' : 'bg-slate-50 text-slate-600 border-slate-200'}">${label}</button>
+              `).join('')}
+            </div>
+
+            <!-- 时间范围 -->
+            <div class="bg-slate-50 rounded-2xl p-3 border border-slate-200 space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="font-bold text-slate-700">📅 时间范围</span>
+                <div class="flex gap-1">
+                  ${[['all', '全部'], ['7d', '近7天'], ['30d', '近30天'], ['month', '本月']].map(([k, lbl]) => `
+                    <button type="button" onclick="applyLogDatePreset('${k}')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold border ${cfg.datePreset === k ? 'bg-agri-700 text-white border-agri-700' : 'bg-white text-slate-600 border-slate-200'}">${lbl}</button>
+                  `).join('')}
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="text-[10px] font-bold text-slate-500">开始日期</label>
+                  <input type="date" value="${escapeHtml(cfg.startDate)}" onchange="logExportForm.startDate=this.value; logExportForm.datePreset='custom'; renderLogExportModal(false);" class="w-full mt-0.5 bg-white border border-slate-200 rounded-xl px-2 py-1.5 font-semibold" />
+                </div>
+                <div>
+                  <label class="text-[10px] font-bold text-slate-500">结束日期</label>
+                  <input type="date" value="${escapeHtml(cfg.endDate)}" onchange="logExportForm.endDate=this.value; logExportForm.datePreset='custom'; renderLogExportModal(false);" class="w-full mt-0.5 bg-white border border-slate-200 rounded-xl px-2 py-1.5 font-semibold" />
+                </div>
+              </div>
+              <div class="grid grid-cols-2 gap-2">
+                ${(cfg.scope === 'records' || cfg.scope === 'both') ? `
+                  <div>
+                    <label class="text-[10px] font-bold text-slate-500">农事类型筛选</label>
+                    <select onchange="logExportForm.recordType=this.value; renderLogExportModal(false);" class="w-full mt-0.5 bg-white border border-slate-200 rounded-xl px-2 py-1.5 font-bold">
+                      ${['全部', '打药', '施肥', '浇水', '灌根', '换盆', '剪叶'].map(t => `<option value="${t}" ${cfg.recordType === t ? 'selected' : ''}>${t === '全部' ? '全部农事类型' : t}</option>`).join('')}
+                    </select>
+                  </div>
+                ` : ''}
+                ${(cfg.scope === 'issues' || cfg.scope === 'both') ? `
+                  <div>
+                    <label class="text-[10px] font-bold text-slate-500">问题状态筛选</label>
+                    <select onchange="logExportForm.issueStatus=this.value; renderLogExportModal(false);" class="w-full mt-0.5 bg-white border border-slate-200 rounded-xl px-2 py-1.5 font-bold">
+                      ${['全部', '待处理', '处理中', '已处理'].map(st => `<option value="${st}" ${cfg.issueStatus === st ? 'selected' : ''}>${st === '全部' ? '全部问题状态' : st}</option>`).join('')}
+                    </select>
+                  </div>
+                ` : ''}
+              </div>
+            </div>
+
+            <!-- 输出格式 -->
+            <div class="space-y-1.5">
+              <div class="font-bold text-slate-700">🗂️ 输出格式</div>
+              <div class="grid grid-cols-3 gap-1.5">
+                ${[['txt', '📝 纯文本 .txt'], ['csv', '📊 表格 .csv'], ['md', '📄 文档 .md']].map(([k, lbl]) => `
+                  <button type="button" onclick="logExportForm.format='${k}'; renderLogExportModal(false);" class="py-2 rounded-xl font-bold border ${cfg.format === k ? 'bg-slate-900 text-white border-slate-900' : 'bg-slate-50 text-slate-600 border-slate-200'}">${lbl}</button>
+                `).join('')}
+              </div>
+            </div>
+
+            <!-- 实时预览 -->
+            <div class="space-y-1">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-bold text-slate-700">👀 日志预览</span>
+                <span class="text-agri-800 font-bold">匹配 ${built.count} 条 · 约 ${formatByteSize(built.text)}</span>
+              </div>
+              <textarea readonly rows="7" class="w-full bg-slate-50 border border-slate-200 rounded-xl p-2.5 text-[10px] font-mono text-slate-700 leading-relaxed">${escapeHtml(built.text.slice(0, 2600))}${built.text.length > 2600 ? '\n...(预览已省略，复制或导出将包含全部内容)' : ''}</textarea>
+            </div>
+          </div>
+          <div class="p-4 safe-bottom border-t border-slate-100 bg-white grid grid-cols-2 gap-2 shrink-0">
+            <button type="button" onclick="copyCurrentExportLogs()" class="py-3 rounded-2xl bg-agri-50 text-agri-800 border border-agri-200 text-xs font-bold active:bg-agri-100">📋 一键复制日志</button>
+            <button type="button" onclick="downloadCurrentExportLogs()" class="py-3 rounded-2xl bg-agri-700 text-white text-xs font-bold shadow-md active:scale-[0.98]">📤 导出 / 分享文件</button>
+          </div>
+        </div>
+      `;
+      if (!isFirstOpen) {
+        const sc = root.querySelector('.modal-scroll');
+        if (sc) sc.scrollTop = prevScroll;
+      }
+    }
+
+    async function copyCurrentExportLogs() {
+      const built = buildLogOutputText(logExportForm);
+      if (built.count === 0) { showToast('当前筛选条件下暂无日志可复制', 'error'); return; }
+      const ok = await copyTextReliable(built.text);
+      if (ok) showToast(`已复制 ${built.count} 条日志，可直接粘贴发送`);
+      else showToast('剪贴板复制失败，请尝试导出文件', 'error');
+    }
+
+    async function downloadCurrentExportLogs() {
+      const cfg = logExportForm;
+      const built = buildLogOutputText(cfg);
+      if (built.count === 0) { showToast('当前筛选条件下暂无日志可导出', 'error'); return; }
+      const scopeTag = cfg.scope === 'records' ? '农事日志' : (cfg.scope === 'issues' ? '问题日志' : '综合日志');
+      const ext = cfg.format;
+      const mimeMap = { txt: 'text/plain;charset=utf-8', csv: 'text/csv;charset=utf-8', md: 'text/markdown;charset=utf-8' };
+      const safeFarm = (appState.farmName || '苗圃').replace(/[\\/:*?"<>|\s]+/g, '_');
+      const fileName = `田间管家_${safeFarm}_${scopeTag}_${nowLocalISO().slice(0, 10)}.${ext}`;
+      const content = ext === 'csv' ? ('\uFEFF' + built.text) : built.text;
+      await exportTextFileReliable(content, fileName, mimeMap[ext] || 'text/plain;charset=utf-8', `${appState.farmName} ${scopeTag}`);
     }
 
     /*************************************************************************
